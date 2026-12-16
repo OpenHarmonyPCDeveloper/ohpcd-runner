@@ -125,6 +125,19 @@
 
 `task_finished` 的 `outcome` 取 `reported`、`failed`、`lease_lost`、`unreported`、`handed_back`，说的是任务的去向；作业成败另看 `conclusion`。`seal_unavailable` 与 `identity_channel_closed` 不带 `--events` 也会写到标准输出。
 
+`task_started` 另带任务的信息：`job_name`、`source`（`control_plane` 或 `github`）、`repository`、`workflow`、`ref`、`sha`、`run_id`、`run_number`、`run_attempt`、`event_name`、`run_url`（这次运行的页面；GitHub 任务来源在知道仓库地址与运行编号时给出）与 `steps_total`。任务来源没有给出的项不带。
+
+任务运行期间，每一步的开始与结束各写一条事件：
+
+| `event` | 含义 | 另带的字段 |
+|---|---|---|
+| `step_started` | 一步开始 | `task_id`、`task_type`、`step`、`step_index` |
+| `step_finished` | 一步结束 | `task_id`、`task_type`、`step`、`step_index`、`conclusion`、`duration_ms` |
+
+`step` 是步骤的显示名，`step_index` 是它在步骤清单里的序号。`ci.actions` 任务的序号与作业日志里的相同：0 是 `Set up job`，工作流里的步骤从 1 起，最后一个是 `Complete job`。`ci.job` 任务的步骤从 1 起。外部执行器只有一步，名字是任务类型。`conclusion` 取 `success`、`failure`、`cancelled`、`timed_out`、`skipped` 之一，GitHub 任务来源也是这套写法。
+
+宿主读到不认识的事件与字段时忽略。
+
 `duplicate_task`：同一个任务号已经在运行时，控制面又把它发来一次。Runner 不开始第二个执行体，发这一条事件并记一条告警；这一次不发心跳，隔一个轮询间隔再认领，任务等租约到期由控制面收回。
 
 `github run --events` 写出的是同一种形状，`worker_id` 是登记里的 runner 名字。它用到上表里的 `ready`（第一次连上 GitHub）、`task_started`、`task_finished`、`seal_unavailable` 与 `stopped`，另有两种：
@@ -134,9 +147,26 @@
 | `github_unreachable` | 建会话没有成功，或者取消息出错：每出一次错写一条 | `error`（是哪一步和原因）、`attempts`（到那一刻连续出错的次数） |
 | `github_reachable` | 连不上之后恢复 | `attempts`（这一轮连续出错的次数）、`failed_for` |
 
-GitHub 作业的 `task_started` 与 `task_finished` 另带 `job_name`（GitHub 上显示的作业名），`task_type` 是 `ci.actions`；`task_finished` 的 `outcome` 只有 `reported` 与 `unreported` 两种。`conclusion` 用 GitHub 的写法，作业级只会出现四种：`succeeded`、`failed`、`canceled` 与 `abandoned`（作业的租期失效，结果按放弃上报）；`succeededWithIssues` 与 `skipped` 只出现在步骤结果里。`registered`、`token_renewed`、`auth_lost`、`control_unreachable`、`control_reachable`、`duplicate_task` 与 `identity_channel_closed` 只在以控制面为任务来源时出现。
+GitHub 作业的 `task_started` 与 `task_finished` 另带 `job_name`（GitHub 上显示的作业名），`task_type` 是 `ci.actions`，`task_started` 也带上文列出的其余字段；`task_finished` 的 `outcome` 只有 `reported` 与 `unreported` 两种。`conclusion` 用 GitHub 的写法，作业级只会出现四种：`succeeded`、`failed`、`canceled` 与 `abandoned`（作业的租期失效，结果按放弃上报）；`succeededWithIssues` 与 `skipped` 只出现在步骤结果里。`registered`、`token_renewed`、`auth_lost`、`control_unreachable`、`control_reachable`、`duplicate_task` 与 `identity_channel_closed` 只在以控制面为任务来源时出现。
 
-<!-- 依据 cmd/ohpcd-runner/main.go、cmd/ohpcd-runner/github_run.go、internal/runner/runner.go、internal/ghsource/listener.go、internal/ghjob/ghjob.go -->
+### 实时记录
+
+事件只说明状态的变化。要在作业运行时显示它的进度与输出，读这个任务的实时记录：`<状态目录>/jobs/<任务编号>.ndjson`，一行一个 JSON 对象，按发生的先后写。
+
+| `event` | 含义 | 另带的字段 |
+|---|---|---|
+| `job_started` | 任务开始 | `task_id` 与 `task_started` 事件的字段，另有 `steps`（步骤清单，每项带 `index` 与 `name`） |
+| `step_started` | 一步开始 | `step_index`、`step` |
+| `output` | 一步到达了一段输出 | `step_index`、`stream`（`stdout` 或 `stderr`）、`text` |
+| `output_truncated` | 这个任务的输出到了上限，之后的输出不再记 | `limit_bytes` |
+| `step_finished` | 一步结束 | `step_index`、`step`、`conclusion`、`duration_ms` |
+| `job_finished` | 任务结束，这是最后一条 | `outcome`、`conclusion`、`is_infra`、`error` |
+
+每条记录开头是 `v`（记录格式的版本，现在是 `1`）、`t`（本地时间，毫秒）与 `event`。`text` 是同一步、同一路的上一条记录之后新到的输出；把一步一路的记录依次接起来就是这一路完整的输出。输出在写入之前打过码：Runner 为这个作业登记的密钥值都换成了 `***`。`conclusion` 与 `step_finished` 事件的写法相同，GitHub 任务来源也是。`job_finished` 的 `outcome` 与 `task_finished` 的取值相同。
+
+单个任务的输出至多 2 MiB。记录只留最近 20 个任务、至多 7 天。实时记录只用于显示；完整的内容以控制面或 GitHub 上的作业日志为准。记录的种类与字段以后只会增加，读到不认识的忽略即可。
+
+<!-- 依据 cmd/ohpcd-runner/main.go、cmd/ohpcd-runner/github_run.go、internal/runner/runner.go、internal/ghsource/listener.go、internal/ghjob/ghjob.go、internal/transcript/transcript.go -->
 
 ## 退出码
 

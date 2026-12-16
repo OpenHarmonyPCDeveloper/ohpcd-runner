@@ -4,7 +4,7 @@
 
 The roadmap states where the runner stands and what comes next. Items are ordered by priority and carry no dates. The issue tracker of this repository holds the concrete items. When a priority changes, this document changes first.
 
-## Current version: 0.0.1
+## Current version: 0.0.2
 
 What is in place:
 
@@ -13,6 +13,7 @@ What is in place:
 - Three isolation levels, measured at startup: `strong` (bubblewrap plus one systemd scope per task), `workspace` and `degraded`.
 - Builds for Linux (amd64, arm64) and for HarmonyOS application packages. On a HarmonyOS PC the host application keeps the worker token through the identity channel (see [the security model](security.md)).
 - A GitHub task source (experimental): the runner registers with a GitHub repository as a self-hosted runner and runs the jobs of the workflows of that repository without a control plane (see [the architecture](architecture.md), section 10). It has been verified against the GitHub service on Linux x86_64 and on a HarmonyOS PC: receiving jobs, check-out, compiling and running a C++ program with its test cases on the HarmonyOS PC, and reporting the result; what is not verified yet is in [known limitations](known-limitations.md).
+- What a host application can show while a task runs: `step_started` and `step_finished` on standard output, the information about the task with `task_started`, and a live transcript of each task in `<state-dir>/jobs/` (see [the command line](cli.md)).
 
 ## Next
 

@@ -36,6 +36,7 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/secrets"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/task"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/transcript"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/logx"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
@@ -74,7 +75,7 @@ var controlDownAfter = 30 * time.Second
 
 // Event 是工位的状态变化（宿主集成用：`ohpcd-runner run --events` 把它逐行打到 stdout）。
 type Event struct {
-	Event     string    `json:"event"` // registered | ready | token_renewed | task_started | task_finished | auth_lost | seal_unavailable | identity_channel_closed | control_unreachable | control_reachable | github_unreachable | github_reachable | duplicate_task | stopped
+	Event     string    `json:"event"` // registered | ready | token_renewed | task_started | step_started | step_finished | task_finished | auth_lost | seal_unavailable | identity_channel_closed | control_unreachable | control_reachable | github_unreachable | github_reachable | duplicate_task | stopped
 	At        time.Time `json:"at"`
 	WorkerID  string    `json:"worker_id,omitempty"`
 	Hostname  string    `json:"hostname,omitempty"`
@@ -99,6 +100,24 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 	// JobName：GitHub 任务来源（github run --events）的 task_started / task_finished 事件里，GitHub 上显示的作业名。
 	JobName string `json:"job_name,omitempty"`
+	// 下面是任务的信息（task_started 事件；来源没有给出的项不带）。Source 是任务来源（control_plane / github）；
+	// Repository、Workflow、RunID、RunNumber、RunAttempt、EventName、Ref、SHA 是这次运行的仓库、工作流、运行编号与次数、
+	// 触发事件、分支与提交；RunURL 是能打开这次运行的地址（目前只有 GitHub 任务来源给出）；StepsTotal 是步骤总数。
+	Source     string `json:"source,omitempty"`
+	Repository string `json:"repository,omitempty"`
+	Workflow   string `json:"workflow,omitempty"`
+	RunID      string `json:"run_id,omitempty"`
+	RunNumber  int    `json:"run_number,omitempty"`
+	RunAttempt int    `json:"run_attempt,omitempty"`
+	EventName  string `json:"event_name,omitempty"`
+	Ref        string `json:"ref,omitempty"`
+	SHA        string `json:"sha,omitempty"`
+	RunURL     string `json:"run_url,omitempty"`
+	StepsTotal int    `json:"steps_total,omitempty"`
+	// StepIndex / DurationMS：step_started / step_finished 事件里的步骤序号与这一步用了多久（毫秒，step_finished 才有）；
+	// Step 是步骤的显示名，Conclusion（step_finished 才有）是这一步的结论（success / failure / cancelled / timed_out）。
+	StepIndex  *int  `json:"step_index,omitempty"`
+	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Always：这一类事件不带 --events 也打到标准输出（见 cmd/ohpcd-runner 的 assemble）。
 	Always bool `json:"-"`
 }
@@ -219,6 +238,7 @@ func (r *Runner) Run(parent context.Context) error {
 	r.emit(Event{Event: "ready"})
 	// 启动先报到
 	r.idleHeartbeat(ctx)
+	r.sweepTranscripts()
 
 	poll := time.NewTimer(0) // 立即先领一次
 	defer poll.Stop()
@@ -285,7 +305,8 @@ func (r *Runner) startRound(ctx context.Context) (chan time.Duration, context.Ca
 // exitChannelClosed：身份通道断开之后收尾——等在跑的任务结束并上报，然后返回退出码 6 对应的错误。
 func (r *Runner) exitChannelClosed() error {
 	r.log.Warn("身份通道已断开：不再认领新任务，等手上的任务结束并上报后退出")
-	r.emit(Event{Event: "identity_channel_closed"})
+	// 身份通道断开是宿主必须知道的事：不带 --events 也写到标准输出（与 README、PROTOCOL 的说明一致）
+	r.emit(Event{Event: "identity_channel_closed", Always: true})
 	done := make(chan struct{})
 	go func() { r.wg.Wait(); close(done) }()
 	select {
@@ -908,7 +929,11 @@ func (r *Runner) startTask(claim *protocol.ClaimResponse) bool {
 	}
 	r.wg.Add(1)
 	r.log.Info("领到任务", "task_id", shortID(id), "type", typ, "fencing", claim.Lease.FencingToken)
-	r.emit(Event{Event: "task_started", TaskID: id, TaskType: typ})
+	// task_started 带上任务开始时就知道的信息（仓库、工作流、步骤总数……）：宿主据此显示「在跑的是哪个工作流的哪一步」
+	info := executor.DescribeTask(transcript.SourceControlPlane, typ, claim.Task.Payload, "")
+	r.emit(Event{Event: "task_started", TaskID: id, TaskType: typ, JobName: info.JobName, Source: info.Source, Repository: info.Repository,
+		Workflow: info.Workflow, RunID: info.RunID, RunNumber: info.RunNumber, RunAttempt: info.RunAttempt, EventName: info.EventName,
+		Ref: info.Ref, SHA: info.SHA, RunURL: info.RunURL, StepsTotal: len(info.Steps)})
 	go func() {
 		defer func() {
 			<-r.slots
@@ -922,10 +947,14 @@ func (r *Runner) startTask(claim *protocol.ClaimResponse) bool {
 			Signal: r.ctx, RunnerName: r.cfg.Hostname, CancelGrace: r.cfg.CancelGrace, SlotsFree: r.free,
 			SourceHosts:    r.cfg.SourceHosts,
 			OnStepUnsealed: func(step, reason string) { r.stepUnsealed(id, step, reason) },
+			// 宿主通道：这个任务的实时记录（状态目录的 jobs/ 下）与步骤事件（标准输出的 step_started / step_finished）
+			Live: &task.LiveDeps{Dir: transcript.Dir(r.cfg.StateDir), Source: transcript.SourceControlPlane,
+				OnStep: func(e transcript.StepEvent) { r.stepEvent(id, typ, e) }},
 		}, claim)
 		// 任务结束了：发出 task_finished 之前先注销 Runner 登记的那一份任务级凭据（宿主看到这个事件时，它已经不在脱敏表里）
 		r.forgetClaimCredential(claim)
 		r.emit(Event{Event: "task_finished", TaskID: res.TaskID, TaskType: typ, Outcome: string(res.Outcome), IsInfra: res.IsInfra, Error: res.Err, Conclusion: res.Conclusion})
+		r.sweepTranscripts()
 		if res.RanSteps && !r.cfg.Once {
 			// 执行过作业步骤的任务结束了：把工位令牌换一枚新的（在另一个协程里做，不占着这个槽位）
 			go r.renewAfterTask(id)
@@ -963,20 +992,48 @@ func (r *Runner) stepUnsealed(taskID, step, reason string) {
 	r.emit(Event{Event: "seal_unavailable", TaskID: taskID, Step: step, Reason: reason, Always: true})
 }
 
+// stepEvent：执行器交来一步的开始或结束（任务层经 task.Deps.Live.OnStep 转来），写成标准输出的 step_started / step_finished。
+// 事件字段：task_id、task_type、step（显示名）、step_index（序号，与作业日志里的相同；ci.job 从 1 起）；结束时另有 conclusion 与 duration_ms。
+func (r *Runner) stepEvent(taskID, taskType string, e transcript.StepEvent) {
+	index := e.Index
+	if !e.Finished {
+		r.emit(Event{Event: "step_started", TaskID: taskID, TaskType: taskType, Step: e.Name, StepIndex: &index})
+		return
+	}
+	r.emit(Event{Event: "step_finished", TaskID: taskID, TaskType: taskType, Step: e.Name, StepIndex: &index, Conclusion: e.Conclusion,
+		DurationMS: e.Duration.Milliseconds()})
+}
+
+// sweepTranscripts 清理过期的任务实时记录（只留最近若干个任务、若干天，见 internal/transcript）。启动时与每个任务结束后各做一次。
+func (r *Runner) sweepTranscripts() {
+	if n := transcript.Sweep(transcript.Dir(r.cfg.StateDir), 0, 0); n > 0 {
+		r.log.Info("清理了过期的任务实时记录", "removed", n)
+	}
+}
+
 func (r *Runner) emit(e Event) {
 	if r.opt.OnEvent == nil {
 		return
 	}
 	e.At = time.Now().UTC()
-	// 说明文字（错误信息、原因）与日志一样过一遍脱敏：它们多半来自错误信息，而标准输出上的事件宿主应用读得到
-	red := r.log.Redactor()
-	e.Error, e.Reason = red.Scrub(e.Error), red.Scrub(e.Reason)
 	if e.WorkerID == "" {
 		if id := r.identitySnapshot(); id != nil {
 			e.WorkerID = id.WorkerID
 		}
 	}
+	ScrubEvent(r.log.Redactor(), &e)
 	r.opt.OnEvent(e)
+}
+
+// ScrubEvent 把事件里的说明文字、任务信息与步骤名过一遍脱敏。标准输出上的事件宿主应用读得到，而这些文字多半来自错误信息
+// 与任务载荷（作业作者写的内容）：登记过的值不能经事件流出去。github run 子命令写事件之前也调用它。
+func ScrubEvent(red *logx.Redactor, e *Event) {
+	e.Error, e.Reason = red.Scrub(e.Error), red.Scrub(e.Reason)
+	e.Step, e.JobName = red.Scrub(e.Step), red.Scrub(e.JobName)
+	e.Repository, e.Workflow = red.Scrub(e.Repository), red.Scrub(e.Workflow)
+	e.Ref, e.SHA = red.Scrub(e.Ref), red.Scrub(e.SHA)
+	e.Source, e.RunID = red.Scrub(e.Source), red.Scrub(e.RunID)
+	e.EventName, e.RunURL = red.Scrub(e.EventName), red.Scrub(e.RunURL)
 }
 
 func (r *Runner) identitySnapshot() *secrets.Identity {

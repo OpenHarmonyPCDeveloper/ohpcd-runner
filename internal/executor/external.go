@@ -124,14 +124,29 @@ func (e *External) Run(c *Context) (*Outcome, error) {
 		env = append(env, "OHPCD_RESUME_FILE="+c.ResumeFile, "OHPCD_RESUME_KIND="+c.ResumeKind)
 	}
 	c.Log.Info("外部执行器启动", "type", e.taskType)
+	// 宿主通道里外部执行器只有一步（名称用任务类型）；处理程序的环境里有完整的任务接口令牌，输出里要换成 ***
+	liveStarted(c, 1, e.taskType)
+	tap := newLiveTap(c.Live, 1, newMasker(c.TaskAPIToken))
 	r, err := c.Backend.Run(c.Ctx, c.Dir, isolation.RunSpec{
-		Command: []string{shell, "-c", e.command}, Env: env, Timeout: e.timeout, Stdin: input,
+		Command: []string{shell, "-c", e.command}, Env: env, Timeout: e.timeout, Stdin: input, Output: tap,
 		// 外部执行器的处理程序不是作业步骤，而且它本来就拿到完整的工位令牌（见 FullTokenAccess）：不给它装系统调用过滤
 		NoSeal: true,
 	})
+	tap.release()
 	if err != nil {
+		liveFinished(c, 1, e.taskType, "failure")
 		return nil, Infra("外部执行器启动失败：" + err.Error())
 	}
+	conclusion := "success"
+	switch {
+	case r.Aborted:
+		conclusion = "cancelled"
+	case r.TimedOut:
+		conclusion = "timed_out"
+	case r.Code != 0:
+		conclusion = "failure"
+	}
+	liveFinished(c, 1, e.taskType, conclusion)
 	if r.Aborted {
 		return nil, c.Ctx.Err()
 	}
@@ -150,17 +165,22 @@ func (e *External) Run(c *Context) (*Outcome, error) {
 		}
 		return nil, &Failure{Msg: fmt.Sprintf("外部执行器失败（%s）：%s", how, firstLine(se)), Detail: map[string]any{"stderr_tail": tail}}
 	}
+	// 进程正常结束了，但交回的结果不合约定：这一步按失败记
+	badResult := func(err error) (*Outcome, error) {
+		liveFinished(c, 1, e.taskType, "failure")
+		return nil, err
+	}
 	m, ok := lastJSON(so)
 	if !ok {
-		return nil, Fail("外部执行器没有在标准输出末尾给出结果 JSON")
+		return badResult(Fail("外部执行器没有在标准输出末尾给出结果 JSON"))
 	}
 	raw, _ := json.Marshal(m)
 	var out extOutcome
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, Fail("外部执行器的结果 JSON 不合约定：" + err.Error())
+		return badResult(Fail("外部执行器的结果 JSON 不合约定：" + err.Error()))
 	}
 	if out.Result == nil {
-		return nil, Fail("外部执行器的结果 JSON 缺少 result 对象")
+		return badResult(Fail("外部执行器的结果 JSON 缺少 result 对象"))
 	}
 	cost := out.Cost
 	if cost == nil {

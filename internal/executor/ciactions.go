@@ -1135,6 +1135,9 @@ func (e *CIActions) Run(c *Context) (*Outcome, error) {
 	if logErr != nil {
 		c.Log.Warn("作业日志建不出来，这个作业不带日志", "task_id", c.Task.TaskID, "error", logErr.Error())
 	}
+	// 宿主通道（Context.Live）：步骤的开始、结束与输出到了就交给它，不随作业日志的成败与攒批走。
+	// 建日志时 Set up job 已经开始，它的开始事件由 setLive 补交
+	lg.setLive(c.Live)
 	lg.setMasker(mask)
 	defer lg.discard() // 没走到收尾就返回（出错、被中止）：把文件放掉
 	doc := &jobResult{Conclusion: "success", Steps: []stepResult{}, Outputs: map[string]string{}}

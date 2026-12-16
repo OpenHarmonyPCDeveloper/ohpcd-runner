@@ -34,6 +34,7 @@ import (
 
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/executor"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/transcript"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/logx"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
 )
@@ -114,6 +115,21 @@ type Deps struct {
 	// OnStepUnsealed（可为空）：某个作业步骤没能装上系统调用过滤、照原方式运行了（后端交回 Unsealed）。
 	// 参数是步骤名与原因。作业日志里的提醒由执行器自己写；runner.log 的告警与标准输出的事件由 Runner 在这里记。
 	OnStepUnsealed func(step, reason string)
+	// Live（可为空）：宿主通道（见 internal/transcript）。给出时任务开始时在 Live.Dir 下建这个任务的实时记录，
+	// 执行器交来的每一步开始、结束与输出写进记录，开始与结束另外经 Live.OnStep 交出去（Runner 写标准输出的事件）。
+	Live *LiveDeps
+}
+
+// LiveDeps 是宿主通道需要的依赖（Deps.Live）。
+type LiveDeps struct {
+	// Dir 是实时记录的目录（transcript.Dir(状态目录)）；空 = 不写记录，只转交步骤事件
+	Dir string
+	// Source 是任务来源（transcript.SourceControlPlane / SourceGitHub）
+	Source string
+	// RunURL 是能打开这次运行的地址；空 = 没有
+	RunURL string
+	// OnStep 收每一步的开始与结束（可为空）
+	OnStep func(transcript.StepEvent)
 }
 
 var (
@@ -225,6 +241,8 @@ type run struct {
 	// finalizing：收尾上报（最后一次进度、/result、/fail）已经开始。之后租约本来就要离开工位，这时还没有返回的
 	// 心跳得到 409 是正常收尾，不再记成租约丢失
 	finalizing atomic.Bool
+	// live 是这个任务的实时记录（宿主通道，见 internal/transcript）；没有建成或是没有这个通道时为空
+	live *transcript.Recorder
 }
 
 // Run 跑一个已认领的任务，直到它有结论。
@@ -242,9 +260,47 @@ func Run(deps *Deps, claim *protocol.ClaimResponse) (res *Result) {
 		if res != nil {
 			res.RanSteps = r.ranStep.Load()
 		}
+		r.closeTranscript(res)
 		cleanup()
 	}()
 	return r.execute()
+}
+
+// startTranscript 建这个任务的实时记录（宿主通道）：第一条记录是任务开始时就知道的信息（仓库、工作流、步骤清单）。
+// 尽力而为——建不成（磁盘满之类）只记一条日志，不影响任务。
+func (r *run) startTranscript() {
+	l := r.deps.Live
+	if l == nil || l.Dir == "" {
+		return
+	}
+	rec, err := transcript.Start(l.Dir, r.task.TaskID, executor.DescribeTask(l.Source, r.task.Type, r.task.Payload, l.RunURL))
+	if err != nil {
+		r.log.Warn("task 的实时记录没有建成（不影响任务）", r.kv("error", logx.Clip(errMessage(err), 300))...)
+		return
+	}
+	r.live = rec
+}
+
+// closeTranscript 写这个任务的结束记录并关掉实时记录（任务有了结论之后调用，res 可为空）。尽力而为：写不进去只记一条日志。
+// 结束记录里的说明文字与日志一样先脱敏。
+func (r *run) closeTranscript(res *Result) {
+	if r.live == nil {
+		return
+	}
+	outcome, conclusion, why := "", "", ""
+	if res != nil {
+		outcome, conclusion = string(res.Outcome), res.Conclusion
+		why = res.Err
+		if res.Outcome == HandedBack && res.HandBack != "" {
+			why = strings.TrimSpace(why + " " + res.HandBack)
+		}
+	}
+	red := r.log.Redactor()
+	r.live.Finish(outcome, red.Scrub(conclusion), res != nil && res.IsInfra, logx.Clip(red.Scrub(why), 500))
+	if err := r.live.Close(); err != nil {
+		r.log.Warn("task 的实时记录没有写完（不影响任务）", r.kv("error", logx.Clip(errMessage(err), 300))...)
+	}
+	r.live = nil
 }
 
 // newRun 建立一个任务的执行状态；返回的 cleanup 做本地收尾（停心跳、取消、清目录、忘掉明文与令牌）。
@@ -632,6 +688,7 @@ func (r *run) execute() *Result {
 	if !isolation.ValidTaskID(id) {
 		return r.finishFailure("认领应答里的任务号不合规（只允许字母、数字、下划线和连字符），任务没有开始", true, nil)
 	}
+	r.startTranscript()
 
 	// 协议 §5.1：认领到任务后立刻发一次带 task_id 的心跳
 	r.heartbeatOnce()
@@ -912,7 +969,7 @@ func (r *run) contextFor(ex executor.Executor) *executor.Context {
 			}
 		}
 	}
-	return &executor.Context{
+	c := &executor.Context{
 		Task: r.task, Lease: r.lease, Dir: r.dir,
 		// 后端包一层：执行器每启动一步，就记下「这个任务启动过作业步骤」（协议 1.3，任务结束后续期一次工位令牌）
 		Backend: stepCountingBackend{Backend: r.deps.Backend, ran: &r.ranStep}, Log: r.log, Ctx: r.abort, Cancelled: r.cancelled,
@@ -936,6 +993,17 @@ func (r *run) contextFor(ex executor.Executor) *executor.Context {
 		},
 		Unsealed: r.deps.OnStepUnsealed,
 	}
+	// 宿主通道：执行器交来的步骤与输出写进这个任务的实时记录，开始与结束另外交给 Runner；输出再过一遍日志的脱敏——
+	// 执行器已经打过码（ci.actions 与上传的作业日志同一套，ci.job 打码密钥值与接口令牌），这里把任务途中登记过的
+	// 令牌（授权、任务级凭据、取源码的限时凭据）也换掉。没有这个通道时不设，执行器的行为与从前一样
+	if r.deps.Live != nil {
+		var onStep func(transcript.StepEvent)
+		if r.deps.Live.OnStep != nil {
+			onStep = r.deps.Live.OnStep
+		}
+		c.Live = transcript.NewSink(r.live, onStep, r.log.Redactor().Scrub)
+	}
+	return c
 }
 
 // typeCIActions 是 Actions 作业的任务类型（协议 §3.13）。

@@ -44,7 +44,7 @@ scripts/build.sh linux-amd64     # 通用 Linux：平台默认 = workspace；装
 scripts/build.sh all             # ohos + linux-arm64 + linux-amd64
 ```
 
-- Go 1.27+；`GOROOT` / `GOPATH` / `GOCACHE` 走环境变量；版本号缺省为 `0.0.1`（`VERSION=x.y.z` 可覆盖），构建提交号与构建时间另行记在二进制里（`ohpcd-runner version` 分别列出）。
+- Go 1.27+；`GOROOT` / `GOPATH` / `GOCACHE` 走环境变量；版本号缺省为 `0.0.2`（`VERSION=x.y.z` 可覆盖），构建提交号与构建时间另行记在二进制里（`ohpcd-runner version` 分别列出）。
 - `-trimpath -ldflags "-s -w"`；产物旁有 `SHA256SUMS`、`VERSION`。
 - 自签是调试期做法；上架要换 AGC 的二进制证书签名。`.permission` 节内容在 [`scripts/ohos-perm.json`](../scripts/ohos-perm.json)：
   **只能是宿主 HAP 已申请权限的子集，超出则整个 HAP 安装失败**。

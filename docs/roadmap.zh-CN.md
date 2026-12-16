@@ -4,7 +4,7 @@
 
 路标写明 Runner 现在做到哪里、接下来先做什么。顺序按优先级排列，不写日期；具体事项以仓库的议题为准。优先级变了，先改这份文档。
 
-## 当前版本：0.0.1
+## 当前版本：0.0.2
 
 已经具备的能力：
 
@@ -13,6 +13,7 @@
 - 三级隔离，启动时实测：`strong`（bubblewrap 加每个任务一个 systemd scope）、`workspace`、`degraded`。
 - Linux（amd64、arm64）与鸿蒙应用包两种构建；在鸿蒙电脑上，宿主应用经身份通道保管工位令牌（见[安全模型](security.zh-CN.md)）。
 - GitHub 任务来源（实验性）：runner 向一个 GitHub 仓库登记成自托管 runner，不经过控制面，直接运行这个仓库的工作流的作业（见[架构](architecture.zh-CN.md)第 10 节）。已在 Linux x86_64 与鸿蒙电脑上对着 GitHub 的服务核对过：取任务、检出源码、在鸿蒙电脑上编译并运行 C++ 程序与它的测试用例、上报结果；还没有核对的各项见[已知限制](known-limitations.zh-CN.md)。
+- 任务运行时给宿主应用看的内容：标准输出里的 `step_started` 与 `step_finished`、随 `task_started` 给出的任务信息，以及每个任务的一份实时记录（在 `<state-dir>/jobs/` 下，见[命令行](cli.zh-CN.md)）。
 
 ## 接下来
 

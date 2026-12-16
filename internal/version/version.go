@@ -7,9 +7,9 @@ package version
 
 import "runtime"
 
-// Version 是对外的版本号：缺省 0.0.1，不随提交变化（发新版本时改这一处）；区分一次构建用 Commit 与 Date。
+// Version 是对外的版本号：缺省 0.0.2，不随提交变化（发新版本时改这一处）；区分一次构建用 Commit 与 Date。
 var (
-	Version = "0.0.1"
+	Version = "0.0.2"
 	Commit  = "unknown"
 	Date    = "unknown"
 )

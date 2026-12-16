@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-17
+
+### Added
+
+- Step events on standard output: while a task runs, `run --events` and
+  `github run --events` write `step_started` and `step_finished` for every step
+  (`step`, `step_index`, and for `step_finished` `conclusion` and
+  `duration_ms`).
+- `task_started` carries the information known about the task: `job_name`,
+  `source`, `repository`, `workflow`, `ref`, `sha`, `run_id`, `run_number`,
+  `run_attempt`, `event_name`, `run_url` and `steps_total`. A field that the
+  task source does not give is left out.
+- A live transcript of each task for host applications, in
+  `<state-dir>/jobs/<task id>.ndjson`: one JSON object per line with the
+  information about the task, the start and the end of each step, the output
+  of the job (masked like the job log) and the end of the task. The output of
+  one task is limited to 2 MiB; transcripts are kept for the last 20 tasks and
+  for at most 7 days. See `docs/cli.md`.
+
 ### Fixed
 
 - Windows: when a step times out or the job is cancelled, the process of the

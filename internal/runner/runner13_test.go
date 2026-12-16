@@ -281,7 +281,10 @@ func TestChannelBrokenStopsClaimingAndExits(t *testing.T) {
 	waitEvent(t, f.events, "ready", 5*time.Second)
 	_ = peer.Close() // 工位应用退出
 	waitState(t, store.Broken, "Runner 发现身份通道已断开")
-	waitEvent(t, f.events, "identity_channel_closed", 5*time.Second)
+	// 这一类事件不带 --events 也写（Always）：宿主应用的状态接口读得到
+	if e := waitEvent(t, f.events, "identity_channel_closed", 5*time.Second); !e.Always {
+		t.Error("identity_channel_closed 要带 Always")
+	}
 	// 断开之后到达控制面的任务：认领到了也不开始（它会在租约到期后由控制面收回）
 	f.fc.Enqueue(&protocol.ClaimedTask{TaskID: "t-after-break", Type: "stub.ok", Payload: map[string]any{"type": "stub.ok"}})
 	select {

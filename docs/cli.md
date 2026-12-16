@@ -125,6 +125,19 @@ One JSON object per line. The fields shared by all events are `event` and `at`.
 
 The `outcome` of `task_finished` is `reported`, `failed`, `lease_lost`, `unreported` or `handed_back`. It says how the task ended; whether the job succeeded is in `conclusion`. `seal_unavailable` and `identity_channel_closed` are written to standard output without `--events` as well.
 
+`task_started` also carries what is known about the task: `job_name`, `source` (`control_plane` or `github`), `repository`, `workflow`, `ref`, `sha`, `run_id`, `run_number`, `run_attempt`, `event_name`, `run_url` (the page of the run; with the GitHub task source when the repository URL and the run number are known) and `steps_total`. A field that the task source does not give is left out.
+
+While a task runs, two events are written for each step:
+
+| `event` | Meaning | Other fields |
+|---|---|---|
+| `step_started` | A step has started | `task_id`, `task_type`, `step`, `step_index` |
+| `step_finished` | A step has ended | `task_id`, `task_type`, `step`, `step_index`, `conclusion`, `duration_ms` |
+
+`step` is the name of the step as it is shown, and `step_index` is its number in the list of steps. For a `ci.actions` task the numbers are the same as in the job log: 0 is `Set up job`, the steps of the workflow start at 1, and the last one is `Complete job`. The steps of a `ci.job` task start at 1. An external executor has one step, named after the task type. `conclusion` is one of `success`, `failure`, `cancelled`, `timed_out` and `skipped`, with the GitHub task source as well.
+
+Hosts ignore events and fields that they do not know.
+
 `duplicate_task`: the control plane sends a task again while the same task ID is already running. The Runner does not start a second execution. It emits this event and logs a warning, sends no heartbeat for this claim, claims again after one poll interval, and leaves the task to be reclaimed by the control plane when the lease expires.
 
 `github run --events` writes the same shape; `worker_id` is the name of the runner in the saved registration. It uses `ready` (connected to GitHub for the first time), `task_started`, `task_finished`, `seal_unavailable` and `stopped` from the table above, and two more:
@@ -134,9 +147,26 @@ The `outcome` of `task_finished` is `reported`, `failed`, `lease_lost`, `unrepor
 | `github_unreachable` | Creating the session failed, or fetching a message failed. One line per error | `error` (which step failed and why), `attempts` (the number of errors in a row up to that moment) |
 | `github_reachable` | GitHub is reachable again after an outage | `attempts` (the number of errors in that outage), `failed_for` |
 
-For a GitHub job, `task_started` and `task_finished` also carry `job_name` (the job name shown on GitHub), and `task_type` is `ci.actions`. The `outcome` of `task_finished` is `reported` or `unreported`. `conclusion` uses the wording of GitHub, and only four values occur at the level of a job: `succeeded`, `failed`, `canceled` and `abandoned` (the lease of the job was lost and the result was reported as abandoned). `succeededWithIssues` and `skipped` occur in step results only. `registered`, `token_renewed`, `auth_lost`, `control_unreachable`, `control_reachable`, `duplicate_task` and `identity_channel_closed` appear only with the control plane as the task source.
+For a GitHub job, `task_started` and `task_finished` also carry `job_name` (the job name shown on GitHub), and `task_type` is `ci.actions`; `task_started` carries the other fields listed above as well. The `outcome` of `task_finished` is `reported` or `unreported`. `conclusion` uses the wording of GitHub, and only four values occur at the level of a job: `succeeded`, `failed`, `canceled` and `abandoned` (the lease of the job was lost and the result was reported as abandoned). `succeededWithIssues` and `skipped` occur in step results only. `registered`, `token_renewed`, `auth_lost`, `control_unreachable`, `control_reachable`, `duplicate_task` and `identity_channel_closed` appear only with the control plane as the task source.
 
-<!-- Source: cmd/ohpcd-runner/main.go, cmd/ohpcd-runner/github_run.go, internal/runner/runner.go, internal/ghsource/listener.go, internal/ghjob/ghjob.go -->
+### Live transcripts
+
+Events report changes of state. To show the progress and the output of a job while it runs, read the transcript of the task: `<state-dir>/jobs/<task id>.ndjson`, one JSON object per line, in the order in which things happened.
+
+| `event` | Meaning | Other fields |
+|---|---|---|
+| `job_started` | The task has started | `task_id` and the fields of `task_started`, plus `steps` (the list of steps, each with `index` and `name`) |
+| `step_started` | A step has started | `step_index`, `step` |
+| `output` | Output of a step has arrived | `step_index`, `stream` (`stdout` or `stderr`), `text` |
+| `output_truncated` | The output of the task has reached the limit; no more output is recorded | `limit_bytes` |
+| `step_finished` | A step has ended | `step_index`, `step`, `conclusion`, `duration_ms` |
+| `job_finished` | The task has ended; this is the last record | `outcome`, `conclusion`, `is_infra`, `error` |
+
+Every record starts with `v` (the version of the format, `1`), `t` (the local time, in milliseconds) and `event`. `text` is the output that has arrived since the previous record of the same step and stream; join the records of a step and a stream to get its output. Output is masked before it is written: the secret values known to the runner for the job are replaced with `***`. `conclusion` uses the wording of the `step_finished` event, with the GitHub task source as well. The `outcome` of `job_finished` takes the same values as the `outcome` of `task_finished`.
+
+The output of one task is limited to 2 MiB. Transcripts are kept for the last 20 tasks and for at most 7 days. A transcript is for display only; the job log on the control plane or on GitHub is the complete record. Records and fields will only be added, so ignore the ones you do not know.
+
+<!-- Source: cmd/ohpcd-runner/main.go, cmd/ohpcd-runner/github_run.go, internal/runner/runner.go, internal/ghsource/listener.go, internal/ghjob/ghjob.go, internal/transcript/transcript.go -->
 
 ## Exit codes
 

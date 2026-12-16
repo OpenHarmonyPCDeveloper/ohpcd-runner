@@ -20,6 +20,9 @@
 // 步骤的开始、输出、结束同时转给步骤观察者（Context.Steps，可为空），GitHub 任务来源的 Runner 用它向 GitHub 上报。
 // 观察者收到的输出与这里记的是同一份（打过码的），而且不随这份日志的成败与上限走：日志建不出来、超限了，观察者照常收到。
 //
+// 步骤的开始、结束与输出还交给宿主通道（Context.Live，可为空）：宿主应用据此显示步骤进度与实时输出（README「宿主集成」）。
+// 它与步骤观察者收到的内容相同，只是 stdout 与 stderr 分开交；同样不随这份日志的成败与上限走，也不等这里攒批——到了就交。
+//
 // 文件放在任务目录外的辅助目录里（TaskDir.AuxDir）：任务目录是以可写方式交给作业的，放在里面作业就能改；
 // bwrap 沙箱根本看不到辅助目录。强隔离之外（工作目录后端）它只是不在任务工作目录里，挡不住同一个系统用户。
 //
@@ -52,6 +55,7 @@ import (
 
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/config"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/transcript"
 )
 
 const (
@@ -179,6 +183,8 @@ type jobLog struct {
 	line, enc     []byte           // 拼记录用的两块缓冲，重复用
 	now           func() time.Time // 现在几点；nil = time.Now（测试换成受控的时钟）
 	obs           StepObserver     // 步骤观察者（Context.Steps）；nil = 没有，只写日志
+	live          transcript.Sink  // 宿主通道（Context.Live）；nil = 没有
+	names         map[int]string   // 每一步的显示名，按步骤号（交给宿主通道的结束事件要带上它；有宿主通道时才记）
 
 	steps      int           // 步骤总数：Complete job 的编号是 steps + 1
 	setupAt    time.Time     // Set up job 从何时开始
@@ -231,10 +237,18 @@ func newBareJobLog(steps int, obs StepObserver) *jobLog {
 }
 
 // 下面三个把步骤的开始、输出、结束转给步骤观察者；没有观察者时什么都不做。调用方持锁。
+// 开始与结束同时交给宿主通道；输出在知道是哪一路的地方交（WriteOutput、releaseHeldLocked），见 liveOutput。
 
 func (l *jobLog) observeStart(step int, name string, at time.Time) {
 	if l.obs != nil {
 		l.obs.StepStart(step, name, at)
+	}
+	if l.live != nil {
+		if l.names == nil {
+			l.names = map[int]string{}
+		}
+		l.names[step] = name
+		l.live.StepStarted(step, name)
 	}
 }
 
@@ -242,12 +256,40 @@ func (l *jobLog) observeEnd(step int, conclusion string, at time.Time) {
 	if l.obs != nil {
 		l.obs.StepEnd(step, conclusion, at)
 	}
+	if l.live != nil {
+		l.live.StepFinished(step, l.names[step], conclusion)
+	}
 }
 
 func (l *jobLog) observeOutput(step int, data []byte) {
 	if l.obs != nil && len(data) > 0 {
 		l.obs.StepOutput(step, data)
 	}
+}
+
+// liveOutput 把一段（已经打过码的）输出交给宿主通道：到了就交，不攒批。调用方持锁。
+func (l *jobLog) liveOutput(step int, stream string, p []byte) {
+	if l.live == nil || len(p) == 0 {
+		return
+	}
+	name := transcript.StreamStdout
+	if stream == isolation.StreamErr {
+		name = transcript.StreamStderr
+	}
+	l.live.Output(step, name, p)
+}
+
+// setLive 给这份日志配上宿主通道（Context.Live）。要在第一步的输出到达之前调——日志建好时 Set up job 已经开始，
+// 它的开始事件在这里补交。
+func (l *jobLog) setLive(live transcript.Sink) {
+	if l == nil || live == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.live = live
+	l.names = map[int]string{0: jobLogSetup}
+	live.StepStarted(0, jobLogSetup)
 }
 
 // 下面每个方法都可以对着 nil 调用（这个作业没有日志），写失败之后也都成了空操作。
@@ -337,6 +379,7 @@ func (l *jobLog) releaseHeldLocked() {
 		l.held[stream] = nil
 		if out := l.mask.release(held); len(out) > 0 {
 			l.observeOutput(l.step, out)
+			l.liveOutput(l.step, stream, out)
 			if l.err == nil && !l.omit {
 				l.writeOutputLocked(stream, out)
 			}
@@ -452,6 +495,7 @@ func (l *jobLog) WriteOutput(stream string, p []byte) {
 	}
 	// 步骤观察者收到的与日志记下的是同一份（打过码的）输出；日志写不了、超限了都不影响它
 	l.observeOutput(l.step, p)
+	l.liveOutput(l.step, stream, p)
 	if l.err != nil || l.truncated {
 		return
 	}

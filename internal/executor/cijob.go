@@ -431,7 +431,10 @@ func (e *CIJob) Run(c *Context) (*Outcome, error) {
 	for _, k := range envKeys {
 		env = append(env, k+"="+spec.Env[k])
 	}
-	// 凭证：scoped token 换明文，只进子进程的环境变量（任务结束后随 grant 撤销而失效）
+	// 凭证：scoped token 换明文，只进子进程的环境变量（任务结束后随 grant 撤销而失效）。
+	// 宿主通道要显示每一步的输出：取到的密钥值与任务接口的令牌先登记进打码器，交给通道的输出里一律换成 ***
+	liveMask := &masker{}
+	liveMask.Add(c.TaskAPIToken)
 	secretNames := make([]string, 0, len(spec.Secrets))
 	for k := range spec.Secrets {
 		secretNames = append(secretNames, k)
@@ -442,6 +445,7 @@ func (e *CIJob) Run(c *Context) (*Outcome, error) {
 		if err != nil {
 			return nil, err
 		}
+		liveMask.Add(value)
 		env = append(env, name+"="+value)
 	}
 	for _, f := range spec.Fetch {
@@ -460,13 +464,29 @@ func (e *CIJob) Run(c *Context) (*Outcome, error) {
 			return nil, c.Ctx.Err()
 		}
 		label := fmt.Sprintf("%d/%d %s", i+1, len(spec.Steps), st.Name)
+		// 宿主通道里步骤从 1 起编号（与进度上报相同）
+		liveStarted(c, i+1, st.Name)
+		tap := newLiveTap(c.Live, i+1, liveMask)
 		if err := c.Report(c.Ctx, map[string]any{"step": i + 1, "steps_total": len(spec.Steps), "step_name": st.Name, "state": "running"}); err != nil {
+			liveFinished(c, i+1, st.Name, "cancelled")
 			return nil, err
 		}
-		r, err := c.Backend.Run(c.Ctx, c.Dir, isolation.RunSpec{Command: []string{shell, "-c", st.Run}, Cwd: st.Cwd, Env: env, Timeout: st.Timeout})
+		r, err := c.Backend.Run(c.Ctx, c.Dir, isolation.RunSpec{Command: []string{shell, "-c", st.Run}, Cwd: st.Cwd, Env: env, Timeout: st.Timeout, Output: tap})
+		tap.release()
 		if err != nil {
+			liveFinished(c, i+1, st.Name, "failure")
 			return nil, Infra("步骤 " + label + " 执行器错误：" + err.Error())
 		}
+		conclusion := "success"
+		switch {
+		case r.Aborted:
+			conclusion = "cancelled"
+		case r.TimedOut:
+			conclusion = "timed_out"
+		case r.Code != 0:
+			conclusion = "failure"
+		}
+		liveFinished(c, i+1, st.Name, conclusion)
 		if r.Aborted {
 			return nil, c.Ctx.Err()
 		}

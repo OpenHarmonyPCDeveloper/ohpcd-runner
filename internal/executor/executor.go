@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/transcript"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/logx"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
 )
@@ -224,6 +225,10 @@ type Context struct {
 	// Steps（可为空）：ci.actions 把每一步的开始、输出、结束另外通知给它，给 GitHub 任务来源的 Runner 用来向 GitHub
 	// 上报步骤状态与日志。nil = 没有这个通道，执行器的行为与从前完全一样。
 	Steps StepObserver
+
+	// Live（可为空）：ci.actions、ci.job 与外部执行器把每一步的开始、结束与输出交给它，宿主应用据此显示步骤进度与实时输出
+	// （README「宿主集成」）。输出是打过码的，stdout 与 stderr 分开交。nil = 没有这个通道，执行器的行为与从前完全一样。
+	Live transcript.Sink
 }
 
 // StepObserver 收 ci.actions 的步骤事件（Context.Steps）。step 是步骤编号，与作业日志里的相同：0 是 Set up job，

@@ -31,6 +31,7 @@ import (
 
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/config"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/transcript"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/logx"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
 )
@@ -598,6 +599,7 @@ type actionsHarness struct {
 	cancelled <-chan struct{}      // 控制面请求取消的通道（Context.Cancelled）；nil = 没有取消通道，行为与从前一致
 	onReport  func(map[string]any) // 每次进度上报之后调一下（测试挑时机：比如等某一步跑起来再关上取消通道）
 	observer  StepObserver         // 步骤观察者（Context.Steps）；nil = 没有
+	live      transcript.Sink      // 宿主通道（Context.Live）；nil = 没有
 }
 
 func newActionsHarness(t *testing.T, basePath string) *actionsHarness {
@@ -637,7 +639,7 @@ func (h *actionsHarness) run(ctx context.Context, payload map[string]any) (*Outc
 		},
 		Source: h.source, DownloadArchive: h.download, Secrets: h.secrets, GitHubToken: tok, Masks: masks,
 		RegexMasks: h.regexMasks, ActionServiceEnv: h.actionServiceEnv, StepServiceEnv: h.stepServiceEnv,
-		Steps: h.observer,
+		Steps: h.observer, Live: h.live,
 	}
 	return (&CIActions{windows: h.windows, logMaxBytes: h.logMax, findRuntime: h.runtime}).Run(c)
 }

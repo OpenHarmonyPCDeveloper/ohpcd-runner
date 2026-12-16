@@ -35,6 +35,7 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/runner"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/seal"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/task"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/transcript"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/logx"
 )
 
@@ -260,7 +261,8 @@ func githubRun(ctx context.Context, p githubRunParams, d githubRunDeps, stderr i
 		}
 		e.At = time.Now().UTC()
 		e.WorkerID = reg.Name
-		e.Error, e.Reason, e.JobName = red.Scrub(e.Error), red.Scrub(e.Reason), red.Scrub(e.JobName)
+		// 说明文字、任务信息与步骤名都先脱敏（与 run 子命令相同）
+		runner.ScrubEvent(red, &e)
 		b, _ := json.Marshal(e)
 		_, _ = edw.Write(append(b, '\n'))
 	}
@@ -316,9 +318,19 @@ func githubRun(ctx context.Context, p githubRunParams, d githubRunDeps, stderr i
 	jobs, err := d.newJobs(ghjob.Options{
 		Backend: backend, Log: log, RunnerName: reg.Name, CancelGrace: p.cancelGrace, JobLogMaxBytes: p.jobLogMaxBytes,
 		CABundle: d.caBundle,
+		// 宿主通道：每个作业的实时记录（状态目录的 jobs/ 下）与步骤事件（标准输出的 step_started / step_finished）
+		TranscriptDir: transcript.Dir(p.stateDir), RepoURL: reg.Endpoint.RepoURL,
 		OnStepUnsealed: func(taskID, step, reason string) {
 			log.Warn("作业步骤没有装上系统调用过滤", "task", taskID, "step", step, "reason", reason)
 			emit(runner.Event{Event: "seal_unavailable", TaskID: taskID, Step: step, Reason: reason, Always: true})
+		},
+		OnStep: func(taskID string, e transcript.StepEvent) {
+			index := e.Index
+			ev := runner.Event{Event: "step_started", TaskID: taskID, TaskType: config.CIActions, Step: e.Name, StepIndex: &index}
+			if e.Finished {
+				ev.Event, ev.Conclusion, ev.DurationMS = "step_finished", e.Conclusion, e.Duration.Milliseconds()
+			}
+			emit(ev)
 		},
 		OnEvent: func(e ghjob.Event) {
 			// 作业的开始与结束：形状与控制面来源的 task_started / task_finished 相同（任务类型 ci.actions）。
@@ -330,6 +342,12 @@ func githubRun(ctx context.Context, p githubRunParams, d githubRunDeps, stderr i
 				if !e.Reported {
 					ev.Outcome, ev.Error = string(task.Unreported), e.Err
 				}
+			} else {
+				// 任务开始时就知道的信息（仓库、工作流、运行编号与次数、触发事件、分支、提交、运行地址、步骤总数）
+				i := e.Info
+				ev.Source, ev.Repository, ev.Workflow = i.Source, i.Repository, i.Workflow
+				ev.RunID, ev.RunNumber, ev.RunAttempt, ev.EventName = i.RunID, i.RunNumber, i.RunAttempt, i.EventName
+				ev.Ref, ev.SHA, ev.RunURL, ev.StepsTotal = i.Ref, i.SHA, i.RunURL, len(i.Steps)
 			}
 			emit(ev)
 		},
@@ -340,6 +358,10 @@ func githubRun(ctx context.Context, p githubRunParams, d githubRunDeps, stderr i
 			return exitConfig
 		}
 		return exitFor(err)
+	}
+	// 启动时清理过期的作业实时记录（只留最近若干个作业、若干天，见 internal/transcript）
+	if n := transcript.Sweep(transcript.Dir(p.stateDir), 0, 0); n > 0 {
+		log.Info("清理了过期的作业实时记录", "removed", n)
 	}
 	b, err := d.newBroker(reg, key, ghsource.BrokerOptions{UserAgent: githubUserAgent()})
 	if err != nil {

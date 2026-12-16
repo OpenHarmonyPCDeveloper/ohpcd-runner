@@ -43,7 +43,7 @@ scripts/build.sh linux-amd64     # Generic Linux: platform default = workspace; 
 scripts/build.sh all             # ohos + linux-arm64 + linux-amd64
 ```
 
-- Go 1.27 or later. `GOROOT` / `GOPATH` / `GOCACHE` are taken from the environment. The version is `0.0.1` by default (`VERSION=x.y.z` overrides it). The commit and the build time are recorded in the binary separately (`ohpcd-runner version` lists them separately).
+- Go 1.27 or later. `GOROOT` / `GOPATH` / `GOCACHE` are taken from the environment. The version is `0.0.2` by default (`VERSION=x.y.z` overrides it). The commit and the build time are recorded in the binary separately (`ohpcd-runner version` lists them separately).
 - `-trimpath -ldflags "-s -w"`. `SHA256SUMS` and `VERSION` are written next to the binary.
 - Self-signing is for development. For release, it is replaced by the binary certificate signature of AGC. The content of the `.permission` section is in [`scripts/ohos-perm.json`](../scripts/ohos-perm.json): **it may only be a subset of the permissions the host HAP has applied for. If it goes beyond them, the installation of the whole HAP fails**.
 - The module path is `github.com/OpenHarmonyPCDeveloper/ohpcd-runner`, and `go.mod` is at the repository root. The outputs are in `dist/<target>/`.

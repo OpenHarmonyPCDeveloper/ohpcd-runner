@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/executor"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/ghsource"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/transcript"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/logx"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
 )
@@ -54,6 +56,14 @@ type Options struct {
 	CABundle []byte
 	// OnEvent（可为空）：作业开始、作业结束时各调用一次（见 Event）。宿主应用据此显示状态。
 	OnEvent func(Event)
+	// TranscriptDir（可为空）：宿主通道的记录目录（见 internal/transcript）。给出时每个作业在这里有一份实时记录——
+	// 任务信息、每一步的开始与结束、输出、结束结果。空 = 不写记录，步骤事件照常交给 OnStep。
+	TranscriptDir string
+	// RepoURL 是仓库的地址（登记端点的 RepoURL）：给出时任务信息里的 RunURL 是这次运行在 GitHub 上的页面
+	// （<RepoURL>/actions/runs/<运行编号>）。空 = 不给 RunURL。
+	RepoURL string
+	// OnStep（可为空）：一步开始、结束时各调用一次（参数是任务编号与这一步的事件），宿主应用据此显示步骤进度。
+	OnStep func(taskID string, e transcript.StepEvent)
 }
 
 // Event 是执行一个 GitHub 作业的过程中交给调用方的一条通知：作业开始，或者作业结束。
@@ -66,6 +76,9 @@ type Event struct {
 	Conclusion ghsource.JobConclusion
 	Reported   bool
 	Err        string
+	// Info 是作业开始的通知里带上的任务信息（仓库、工作流、运行编号、步骤清单……见 transcript.Info）；作业消息这台 runner
+	// 执行不了时只有来源与作业名。
+	Info transcript.Info
 }
 
 // Runner 执行 GitHub 的作业。一个 runner 一次只跑一个作业（同 GitHub 的 runner）：先后到的作业排队。
@@ -85,6 +98,8 @@ type Runner struct {
 	// hidden 是当前作业登记打码的值（作业令牌、密钥、掩码提示）。只在持有 gate 时读写；上报结果与「作业结束」的
 	// 通知之后才注销，见 RunJob。
 	hidden []string
+	// live 是当前作业的实时记录（宿主通道）；没有记录目录、或者作业还没到能记的时候为空。只在持有 gate 时读写。
+	live *transcript.Recorder
 }
 
 // New 造执行 GitHub 作业的一方。CABundle 不是合法的根证书包时返回错误。
@@ -120,12 +135,18 @@ func (r *Runner) RunJob(jobCtx context.Context, run *ghsource.JobRun) {
 	r.gate <- struct{}{}
 	defer func() { <-r.gate }()
 	ev := Event{TaskID: taskID(run.Message.JobID), JobID: run.Message.JobID, JobName: run.Message.JobDisplayName}
+	// 作业开始的通知带上任务开始时就知道的信息（仓库、工作流、运行编号、步骤清单）：宿主据此显示「在跑的是哪个工作流的哪一步」
+	if plan, err := ghsource.ConvertJob(run.Message); err == nil {
+		ev.Info = r.describe(plan)
+	}
 	r.emit(ev)
 	res := r.execute(jobCtx, run)
 	// 作业期间登记打码的值留到上报与「作业结束」的通知之后才注销：这两处的文字（上报出错的运行记录、通知里的原因）
 	// 如果带着作业密钥，也要被打码。
 	defer r.forgetHidden()
 	completeErr := run.Complete(res)
+	// 实时记录的结束结果在上报之后才写：结果报没报上去 GitHub 也是记录的一部分
+	r.finishTranscript(completeErr == nil, res.Conclusion, completeErr)
 	if completeErr != nil {
 		r.log().Error("向 GitHub 上报作业结果没有成功", "job", run.Message.JobDisplayName, "error", completeErr.Error())
 	}
@@ -150,6 +171,68 @@ func (r *Runner) forgetHidden() {
 		r.log().Redactor().Forget(r.hidden...)
 		r.hidden = nil
 	}
+}
+
+// describe 取这个作业开始时就知道的信息（任务信息记录与作业开始的通知用它）：来源是 GitHub，运行地址按仓库地址与运行编号拼。
+func (r *Runner) describe(plan *ghsource.JobPlan) transcript.Info {
+	var payload map[string]any
+	if plan != nil {
+		payload = plan.Payload
+	}
+	info := executor.DescribeTask(transcript.SourceGitHub, config.CIActions, payload, "")
+	info.JobName = strings.TrimSpace(info.JobName)
+	if info.RunNumber > 0 && r.opt.RepoURL != "" {
+		info.RunURL = strings.TrimSuffix(r.opt.RepoURL, "/") + "/actions/runs/" + strconv.Itoa(info.RunNumber)
+	}
+	return info
+}
+
+// startTranscript 建这个作业的实时记录（宿主通道）；没有记录目录时什么都不做。建不成只记一条运行记录，不影响作业。
+func (r *Runner) startTranscript(taskID string, info transcript.Info) {
+	if r.opt.TranscriptDir == "" {
+		return
+	}
+	rec, err := transcript.Start(r.opt.TranscriptDir, taskID, info)
+	if err != nil {
+		r.log().Warn("作业的实时记录没有建成（不影响作业）", "task", taskID, "error", logx.Clip(err.Error(), 300))
+		return
+	}
+	r.live = rec
+}
+
+// finishTranscript 写这个作业的结束记录并关掉实时记录（向 GitHub 上报之后调用）；这个作业没有记录时什么都不做。
+// 说明文字与运行记录一样先脱敏。
+func (r *Runner) finishTranscript(reported bool, conclusion ghsource.JobConclusion, err error) {
+	if r.live == nil {
+		return
+	}
+	outcome, why := "failed", ""
+	if reported {
+		outcome = "reported"
+	}
+	if err != nil {
+		why = err.Error()
+	}
+	red := r.log().Redactor()
+	r.live.Finish(outcome, red.Scrub(transcriptConclusion(conclusion)), false, logx.Clip(red.Scrub(why), 500))
+	if cerr := r.live.Close(); cerr != nil {
+		r.log().Warn("作业的实时记录没有写完（不影响作业）", "error", logx.Clip(cerr.Error(), 300))
+	}
+	r.live = nil
+}
+
+// transcriptConclusion 把 GitHub 的作业结论换成实时记录里统一的写法（success / failure / cancelled；skipped、abandoned 照旧）。
+// 标准输出的 task_finished 事件不受影响：那里照旧用 GitHub 的写法。
+func transcriptConclusion(c ghsource.JobConclusion) string {
+	switch c {
+	case ghsource.ConclusionSucceeded, ghsource.ConclusionSucceededWithIssues:
+		return "success"
+	case ghsource.ConclusionFailed:
+		return "failure"
+	case ghsource.ConclusionCanceled:
+		return "cancelled"
+	}
+	return string(c)
 }
 
 // Wait 等到没有作业在执行（排队的也一起等完），或者 ctx 结束。取任务的循环退出之后、进程结束之前调它：
@@ -216,6 +299,13 @@ func (r *Runner) run(jobCtx context.Context, run *ghsource.JobRun) (res ghsource
 		r.log().Warn("GitHub 下发的作业这台 runner 执行不了", "job", name, "error", err.Error())
 		setupFailed(rep, err.Error())
 		return failedJob(jobCtx.Err() != nil, err.Error())
+	}
+	// 宿主通道：这个作业的实时记录（任务信息、步骤、输出、结束结果），步骤的开始与结束另外交给调用方
+	r.startTranscript(taskID(msg.JobID), r.describe(plan))
+	var onStep func(transcript.StepEvent)
+	if r.opt.OnStep != nil {
+		id := taskID(msg.JobID)
+		onStep = func(e transcript.StepEvent) { r.opt.OnStep(id, e) }
 	}
 	dir, err := r.opt.Backend.Prepare(taskID(msg.JobID))
 	if err != nil {
@@ -317,6 +407,8 @@ func (r *Runner) run(jobCtx context.Context, run *ghsource.JobRun) (res ghsource
 			RunnerName:       r.opt.RunnerName,
 			Unsealed:         unsealed,
 			Steps:            observer,
+			// 宿主通道：输出再过一遍运行记录的脱敏（作业令牌、密钥、掩码提示在作业期间都登记在那里）
+			Live: transcript.NewSink(r.live, onStep, r.log().Redactor().Scrub),
 		})
 		return
 	}()
