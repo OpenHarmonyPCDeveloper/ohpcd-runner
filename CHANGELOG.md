@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: when a step times out or the job is cancelled, the process of the
+  step is ended together with every process it started. Until now only the
+  direct child was ended, so a step that ran through a launcher (for example
+  the `bash` that comes with Git) kept running and kept writing to the job log
+  after it was supposed to have stopped.
+
 ## [0.0.1] - 2026-12-17
 
 First public release.

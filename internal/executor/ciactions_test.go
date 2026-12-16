@@ -1604,14 +1604,17 @@ func TestActionsWindowsPowerShellSemantics(t *testing.T) {
 		t.Fatalf("原生命令失败后脚本应继续：%q / %q", out, actionsStr(step.StderrTail))
 	}
 	major := powershellMajor(t)
-	// pwsh 7：退出码透传（3）。Windows PowerShell 5.1：点载入脚本里的 exit 丢掉退出码，进程以 1 退出——
-	// GitHub 用的是同一个引擎、同一条命令行（shell: powershell），表现相同，不另做补丁
+	// 点载入的脚本里写 exit N（结尾那句 exit $LASTEXITCODE 也一样），进程以 1 退出，不是 N；PowerShell 7 与
+	// Windows PowerShell 5.1 都这样。GitHub 托管的 Windows 机器上，shell: pwsh 与 shell: powershell 的步骤
+	// 报的退出码同样是 1（2026-12-17 实测，PowerShell 7.6 与 5.1），所以照原样记 1，不另做补丁。
+	// 用 -File 启动脚本能透传退出码，但 GitHub 的 runner 用的是点载入，这里与它保持一致。
 	want := 1
-	if major >= 7 {
-		want = 3
+	gotCode := "<nil>"
+	if step.ExitCode != nil {
+		gotCode = strconv.Itoa(*step.ExitCode)
 	}
 	if step.ExitCode == nil || *step.ExitCode != want {
-		t.Errorf("PowerShell %d：exit_code = %v，want %d", major, step.ExitCode, want)
+		t.Errorf("PowerShell %d：exit_code = %s，want %d", major, gotCode, want)
 	}
 	if actionsStr(native.Error) != fmt.Sprintf("步骤 1（native）以退出码 %d 失败", want) {
 		t.Errorf("作业级 error = %q", actionsStr(native.Error))

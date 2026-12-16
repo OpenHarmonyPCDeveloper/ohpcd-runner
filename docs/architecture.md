@@ -226,6 +226,7 @@ With `--identity-fd`, the host application passes one end of an `AF_UNIX` socket
 - Tests that need `/bin/sh` run only on Unix-like platforms (`internal/isolation/workspace_test.go`, `internal/executor/cijob_test.go`, `internal/task/task_test.go`). `ci.job` and external executors need `/bin/sh` (`internal/executor/cijob.go`, `external.go`). `scripts/build.sh` defines no Windows target.
 - Tests are skipped on Windows where creating a symbolic link needs a privilege, where directory permission bits have no effect, or where the task directory cannot be moved (`internal/executor/ciactions_archive_test.go`, `ciactions_expr_test.go`).
 - Tests that need Windows PowerShell exist for `ci.actions` (`internal/executor/ciactions_log_run_test.go`). On Windows the executor chooses `pwsh`, then `powershell`, as the default shell (`internal/executor/ciactions.go`). Source files specific to Windows are `proc_windows.go` in `internal/isolation` and `perms_windows.go` in `internal/secrets`.
+- Windows has no process groups. Right after the process of a step starts, it is placed in a job object, and the processes it starts afterwards belong to the same job (`internal/isolation/proc_windows.go`). When the step times out or the job is cancelled, the whole job is ended, so a step that was started through a launcher stops with the launcher. A process that the step left in the background on purpose keeps running after the step, as on Unix-like platforms.
 
 ## 9. Protocol versions
 

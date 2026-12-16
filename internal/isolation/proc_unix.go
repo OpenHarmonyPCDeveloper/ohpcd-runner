@@ -36,5 +36,11 @@ func killGroup(p *os.Process) error {
 	return syscall.Kill(-p.Pid, syscall.SIGKILL)
 }
 
+// 进程组在启动之前就设好了（见 setProcessGroup），启动之后与收尸之后都无事可做。
+// Windows 没有进程组，用这两个时机管理作业对象（见 proc_windows.go）。
+func afterStart(*exec.Cmd) {}
+
+func afterWait(*exec.Cmd) {}
+
 // openNonBlock 是打开文件时加在标志里的非阻塞位（见 openRegular）：打开命名管道的读端时不去等写端。
 const openNonBlock = syscall.O_NONBLOCK

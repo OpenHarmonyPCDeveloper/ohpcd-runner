@@ -224,7 +224,7 @@ func (b *WorkspaceBackend) Run(ctx context.Context, dir *TaskDir, spec RunSpec) 
 	}
 	start := time.Now()
 	restart := false // 装不上：结束这个子进程，照原方式重新启动这一步
-	if err := cmd.Start(); err != nil {
+	if err := startCmd(cmd); err != nil {
 		if statusR == nil {
 			// 连进程都没起来（解释器不存在等）：交给调用方按基础设施错误处理
 			return nil, fmt.Errorf("进程启动失败：%w", err)
@@ -249,13 +249,14 @@ func (b *WorkspaceBackend) Run(ctx context.Context, dir *TaskDir, spec RunSpec) 
 			return nil, err
 		}
 		start = time.Now()
-		if err := cmd.Start(); err != nil {
+		if err := startCmd(cmd); err != nil {
 			return nil, fmt.Errorf("进程启动失败：%w", err)
 		}
 	}
 	// 这一步的进程组（组号 = 进程号）：任务结束时按它辨认这个任务留下的孤儿
 	childStarted(cmd.Process.Pid)
 	defer childFinished(cmd.Process.Pid)
+	defer afterWait(cmd)
 	b.noteStep(dir.TaskID, cmd.Process.Pid)
 	res, err := waitStarted(ctx, cctx, cmd, stdout, stderr, start)
 	if res != nil && unsealed != "" {
@@ -302,8 +303,18 @@ func (b *WorkspaceBackend) command(cctx context.Context, spec RunSpec, cwd strin
 	return sealedCmd, r, w, nil
 }
 
+// startCmd 启动子进程；启动成功之后交给平台做后续处理（Windows 上把它装进作业对象，见 proc_windows.go）。
+func startCmd(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	afterStart(cmd)
+	return nil
+}
+
 // stopStarted 结束一个已经启动的子进程并收尸（杀整个进程组）。
 func stopStarted(cmd *exec.Cmd) {
+	defer afterWait(cmd)
 	_ = killGroup(cmd.Process)
 	_ = cmd.Wait()
 }
