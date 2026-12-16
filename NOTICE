@@ -1,0 +1,21 @@
+# NOTICE
+
+ohpcd-runner — part of the OHPCD open-source project (https://atomgit.com/OpenHarmonyPCDeveloper).
+
+## License
+
+- Source code in this repository: Apache License 2.0 (see `LICENSE`).
+- Documentation, specifications and protocol documents in this repository
+  (everything under `docs/`, `protocol/`, and `*.md` files that describe
+  behaviour rather than implementation): Creative Commons Attribution 4.0
+  International (CC-BY-4.0, https://creativecommons.org/licenses/by/4.0/).
+
+## Trademarks
+
+"OHPCD" and the project's names and logos are trademarks of their respective
+owners. The Apache License does not grant permission to use the trademarks.
+See `TRADEMARKS.md`.
+
+## Third-party components
+
+None. The Go code in this repository uses only the Go standard library.
