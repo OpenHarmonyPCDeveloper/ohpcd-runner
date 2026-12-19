@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -191,7 +191,7 @@ func TestExternalLiveChannel(t *testing.T) {
 	}
 }
 
-// 没有宿主通道时执行器的行为与从前一样（上面三种执行器都不设 Live 的现有测试都在核对这一点）；这里再核对
+// 不设宿主通道时执行器照常运行，只是不向外交步骤事件与输出（上面三种执行器不设 Live 的现有测试都在核对这一点）；这里再核对
 // DescribeTask 的输出能原样写进一份记录。
 func TestDescribeFeedsTranscript(t *testing.T) {
 	dir := t.TempDir()

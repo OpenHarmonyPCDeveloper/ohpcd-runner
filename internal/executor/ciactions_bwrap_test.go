@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -17,8 +17,8 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
 )
 
-// 回归（2026-12-03）：ci.actions 第一次进 bwrap 沙箱时连 echo 都以退出码 1 失败——执行器把宿主路径的脚本
-// 交给了 shell，而沙箱里任务目录挂在 /work、宿主路径不存在。交给任务进程的路径必须走 TaskDir.TaskPath。
+// 交给任务进程的路径必须走 TaskDir.TaskPath：沙箱里任务目录挂在 /work、宿主路径不存在，执行器把宿主路径的脚本
+// 交给 shell 的话，连 echo 都以退出码 1 失败。
 func TestCIActionsRunsInBwrapSandbox(t *testing.T) {
 	if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
 		t.Skip("没有 /usr/bin/bwrap：沙箱里的 ci.actions 只在装了 bubblewrap 的 Linux 上跑")

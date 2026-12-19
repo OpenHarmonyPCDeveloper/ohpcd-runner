@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -26,7 +26,7 @@ func TestParseJobContainers(t *testing.T) {
 	if err != nil || c == nil || c.image != "node:18" {
 		t.Errorf("镜像名字符串：%+v %v", c, err)
 	}
-	// 对象：只取 image，其余键（credentials、env、ports、volumes、options）这一版不读
+	// 对象：只取 image，其余键（credentials、env、ports、volumes、options）不读
 	c, err = parseJobContainer(map[string]any{"image": "node:18", "env": map[string]any{"A": "1"}, "ports": []any{"8080:80"}}, "job.container")
 	if err != nil || c == nil || c.image != "node:18" {
 		t.Errorf("对象：%+v %v", c, err)
@@ -126,7 +126,7 @@ func TestContainerRuntimeProblem(t *testing.T) {
 	if p := containerRuntimeProblem(job, none); p != want {
 		t.Errorf("没有容器运行时：\n got %q\nwant %q", p, want)
 	}
-	want = "unsupported: job.container、job.services（nginx、redis）（这台工位上有 docker，但这一版 Runner 还不能在容器里执行作业）"
+	want = "unsupported: job.container、job.services（nginx、redis）（这台工位上有 docker，但执行器还不能在容器里执行作业）"
 	if p := containerRuntimeProblem(job, docker); p != want {
 		t.Errorf("有容器运行时：\n got %q\nwant %q", p, want)
 	}
@@ -186,7 +186,7 @@ func TestActionsContainerWithoutRuntime(t *testing.T) {
 	}
 }
 
-// 工位上有容器运行时、但这一版 Runner 还不能在容器里执行：同样是 Set up job 失败
+// 工位上有容器运行时、但 Runner 还不能在容器里执行：同样是 Set up job 失败
 func TestActionsContainerRuntimePresent(t *testing.T) {
 	skipWithoutBash(t)
 	h := newActionsHarness(t, actionsBasePath(t, "bash"))
@@ -199,7 +199,7 @@ func TestActionsContainerRuntimePresent(t *testing.T) {
 	out := h.mustRun(actionsBashPayload([]any{map[string]any{"run": "touch ran.txt"}},
 		map[string]any{"services": map[string]any{"redis": map[string]any{"image": "redis"}}}))
 	doc := actionsDocOf(t, out)
-	want := "unsupported: job.services（redis）（这台工位上有 docker，但这一版 Runner 还不能在容器里执行作业）"
+	want := "unsupported: job.services（redis）（这台工位上有 docker，但执行器还不能在容器里执行作业）"
 	if out.Conclusion != "failure" || doc.Conclusion != "failure" || len(doc.Steps) != 0 || actionsStr(doc.Error) != want {
 		t.Errorf("结果文件不对：conclusion=%q error=%q", doc.Conclusion, actionsStr(doc.Error))
 	}

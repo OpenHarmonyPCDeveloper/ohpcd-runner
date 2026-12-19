@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -21,7 +21,7 @@ import (
 )
 
 // Failure 是任务级失败：执行器（或沙箱）判定这个任务跑不下去。
-// IsInfra=true 表示基础设施问题（网络、磁盘、沙箱起不来、模型网关故障）——控制面不把它计入 attempts（ADR-001）。
+// IsInfra=true 表示基础设施问题（网络、磁盘、沙箱起不来、模型网关故障）——控制面不把它计入 attempts。
 type Failure struct {
 	Msg     string
 	IsInfra bool
@@ -144,7 +144,7 @@ type Context struct {
 	Ctx context.Context
 	// Cancelled 关上 = 控制面请求取消这个任务（心跳的 task_status = cancel_requested，PROTOCOL §3.4）。这时租约还有效，
 	// 执行器不必一走了之：ci.actions 终止正在跑的步骤，把 if: always() 这类收尾步骤跑完，照常交回作业结果。
-	// nil = 没有取消通道，执行器的行为与从前完全一样
+	// nil = 没有取消通道，执行器不会收到取消请求
 	Cancelled <-chan struct{}
 
 	// Report 进度上报；租约已失时返回 fencing 冲突错误
@@ -172,7 +172,7 @@ type Context struct {
 	Secrets map[string]string
 
 	// GitHubToken / Masks 只有 GitHub 任务来源的作业才有值。GitHubToken 是作业令牌——github.token 取它，内置 actions/checkout
-	// 的 token 输入也只认它；空 = 这个作业没有作业令牌（控制面的任务），github.token 取到空串，同从前。
+	// 的 token 输入也只认它；空 = 这个作业没有作业令牌（控制面的任务），github.token 取到空串。
 	// Masks 是还要在作业日志与结果文件里打码的值（随作业消息下发的掩码提示）；nil / 空 = 没有。
 	GitHubToken string
 	Masks       []string
@@ -189,18 +189,18 @@ type Context struct {
 	StepServiceEnv   map[string]string
 
 	// TaskAPIURL / TaskAPIToken：本任务的回环接口。外部执行器经它上报进度 / 换明文 / 申请审批 / 取模型 key，
-	// 拿到的是完整令牌（权限与从前一样）。协议 1.1 起，认领应答带 task.protocol.task_api 的任务，ci.job 的步骤
+	// 拿到的是完整令牌。按协议 1.1，认领应答带 task.protocol.task_api 的任务，ci.job 的步骤
 	// 也拿到接口地址与令牌，但那是一枚受限令牌（RestrictedToken 为 true）。其余情况两者为空——
 	// ci.job 的步骤环境里不会出现 OHPCD_TASK_API / OHPCD_TASK_TOKEN，与 1.0 的行为一样。
 	TaskAPIURL   string
 	TaskAPIToken string
 	// RestrictedToken：TaskAPIToken 是受限令牌（协议 1.1）——只能调用 ctx、report 与 task.protocol.task_api 里列出的
-	// 种类（本版是 delegate / ask / return / request-approval），secret / approval / llm-key 一律被拒。
+	// 种类（delegate / ask / return / request-approval），secret / approval / llm-key 一律被拒。
 	RestrictedToken bool
 
 	// HandedBack 关上 = 任务已经交还控制面（协议 1.1，PROTOCOL §3.19）：作业里发起了向人提问 / 申请审批 / 交还工位，
 	// 或者控制面经心跳告知这次租约已经交还。正在跑的这一步可以跑完，但后面的步骤不能再执行，结果也不会被上报。
-	// ci.job 在每一步结束后查看它；nil = 没有这个通道，执行器的行为与从前一样。
+	// ci.job 在每一步结束后查看它；nil = 没有这个通道，任务不会被看作已交还。
 	HandedBack <-chan struct{}
 
 	// ResumeFile / ResumeKind：任务是续做的时候才有值（协议 1.1，PROTOCOL §3.20）。ResumeFile 是 resume.json
@@ -223,11 +223,11 @@ type Context struct {
 	Unsealed func(step, reason string)
 
 	// Steps（可为空）：ci.actions 把每一步的开始、输出、结束另外通知给它，给 GitHub 任务来源的 Runner 用来向 GitHub
-	// 上报步骤状态与日志。nil = 没有这个通道，执行器的行为与从前完全一样。
+	// 上报步骤状态与日志。nil = 没有这个通道，不发出步骤事件。
 	Steps StepObserver
 
 	// Live（可为空）：ci.actions、ci.job 与外部执行器把每一步的开始、结束与输出交给它，宿主应用据此显示步骤进度与实时输出
-	// （README「宿主集成」）。输出是打过码的，stdout 与 stderr 分开交。nil = 没有这个通道，执行器的行为与从前完全一样。
+	// （README「宿主集成」）。输出是打过码的，stdout 与 stderr 分开交。nil = 没有这个通道，步骤进度与实时输出不外发。
 	Live transcript.Sink
 }
 
@@ -249,7 +249,7 @@ type StepObserver interface {
 var ErrHandedBack = errors.New("task handed back to control plane")
 
 // FullTokenAccess 是需要完整回环令牌的执行器实现的可选接口。外部执行器（External）实现它：处理程序是工位应用自带的，
-// 令牌权限与从前一样。其它执行器在认领应答带 task.protocol.task_api 时拿到的是受限令牌（见 Context.RestrictedToken）。
+// 拿到的是完整令牌。其它执行器在认领应答带 task.protocol.task_api 时拿到的是受限令牌（见 Context.RestrictedToken）。
 type FullTokenAccess interface {
 	// FullTokenAccess 返回 true 表示这个执行器要完整的回环令牌。
 	FullTokenAccess() bool

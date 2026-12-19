@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -173,7 +173,7 @@ func TestBwrapAuxDirInvisibleInSandbox(t *testing.T) {
 	}
 }
 
-// bwrap 后端同样支持可选的合并输出入口；不传时行为不变。
+// bwrap 后端同样支持可选的合并输出入口；不传时两路输出只进各自的尾巴。
 func TestBwrapRunMergedOutput(t *testing.T) {
 	skipNoBwrap(t)
 	b := newTestBwrap(t, exists(os.Getenv("XDG_RUNTIME_DIR")+"/bus"))
@@ -187,7 +187,7 @@ func TestBwrapRunMergedOutput(t *testing.T) {
 	}
 	plain, err := b.Run(context.Background(), dir, spec(nil))
 	if err != nil || plain.Code != 0 || string(plain.Stdout) != "out-1\nout-2" || string(plain.Stderr) != "err-1\n" {
-		t.Fatalf("不传 Output：结果应与从前一样：%+v %v", plain, err)
+		t.Fatalf("不传 Output：两路输出应分别放进结果：%+v %v", plain, err)
 	}
 	rec := &outputRecorder{}
 	merged, err := b.Run(context.Background(), dir, spec(rec))
@@ -331,8 +331,8 @@ func TestSelectWithBwrap(t *testing.T) {
 }
 
 // Select 把工作目录换成绝对路径：任务目录是作业步骤的当前目录，交给作业步骤的路径（步骤脚本就在任务目录里）
-// 必须是从根算起的。2026-12-14 在鸿蒙电脑上用相对的工作目录启动 GitHub 任务来源的 Runner，第一个 run 步骤
-// 找不到自己的脚本（退出码 127）。
+// 必须是从根算起的。用相对的工作目录启动 GitHub 任务来源的 Runner 时，第一个 run 步骤找不到自己的脚本
+// （鸿蒙电脑上实测，退出码 127）。
 func TestSelectMakesWorkRootAbsolute(t *testing.T) {
 	t.Chdir(t.TempDir())
 	opt := SelectOptions{WorkRoot: "work", PlatformLevel: Workspace, BwrapPath: "/nonexistent/bwrap", SystemdRunPath: "/nonexistent/systemd-run"}
@@ -356,7 +356,7 @@ func TestSelectMakesWorkRootAbsolute(t *testing.T) {
 }
 
 // 只用工作目录后端（GitHub 任务来源没有指定隔离级别时）：不试 bwrap 后端，自评结果里不写它，登记的级别是平台上
-// 如实达到的级别。平台上限按鸿蒙电脑取 degraded：以前没有指定时按 workspace 去选，在鸿蒙电脑上启动就报配置错误。
+// 如实达到的级别。平台上限按鸿蒙电脑取 degraded：不按 workspace 去选，那样在鸿蒙电脑上启动就报配置错误。
 func TestSelectWorkspaceOnly(t *testing.T) {
 	opt := SelectOptions{WorkRoot: t.TempDir(), PlatformLevel: Degraded, WorkspaceOnly: true, BwrapPath: "/nonexistent/bwrap", SystemdRunPath: "/nonexistent/systemd-run"}
 	b, a, err := Select(opt)

@@ -2,18 +2,18 @@
 
 > English translation of [001-infra-errors-do-not-count.md](001-infra-errors-do-not-count.md). The Chinese document is the authoritative text; if the two differ, the Chinese one prevails.
 
-- Status: adopted (P0)
+- Status: adopted
 - Date: 2026-11-30
-- Related: technical design §4.5 "Retries and backoff", PRD AC-M0-5
+- Related: `protocol/PROTOCOL.md` §3.8 (failure report) and §4 (task state machine)
 
 ## Context
 
-The technical design §4.5 requires two kinds of error to be told apart:
+Two kinds of error have to be told apart while a task runs:
 
 - **Infrastructure errors** (a worker goes offline, a lease expires, model gateway 5xx, network jitter)
 - **User / task errors** (an invalid payload, a failed verification assertion, a rejected parameter check)
 
-But the original text does not state whether an infrastructure error consumes attempts. It only says "can be re-queued and returns to queued after backoff". The acceptance criterion of PRD AC-M0-5 is "after max_attempts=3 is reached, 100% go to dead_letter", without distinguishing the type.
+But the original convention does not state whether an infrastructure error consumes attempts. It only says "can be re-queued and returns to queued after backoff", and its acceptance criterion is "after max_attempts=3 is reached, 100% go to dead_letter", without distinguishing the type.
 
 The two readings differ greatly in a real situation:
 
@@ -30,16 +30,15 @@ The dead letter queue means "there is something wrong with this task itself, the
 
 ## Backstops needed because of this
 
-Not counting means that an infrastructure error can in theory be re-queued without end. Two constraints keep it from getting out of control:
+Not counting means that an infrastructure error can in theory be re-queued without end. Three constraints keep it from getting out of control:
 
 1. **The `deadline_at` backstop**: a task can declare a deadline. An infrastructure failure that happens after the deadline ends the task directly (it goes to the dead letter queue, with the reason `deadline_exceeded`). The lease module checks before every re-queue.
-2. **The count of consecutive infrastructure failures** (a separate field, `infra_failures`, not counted in `attempts`): used for **observability and alerts only**. When a task has N infrastructure failures in a row, the environment has a problem, and an alert should get a person to look at the environment instead of punishing the task.
+2. **The count of infrastructure failures** (a separate field, `infra_failures`, not counted in `attempts`): used for **observability and alerts**. When a task has N infrastructure failures in total, the environment has a problem, and an alert should get a person to look at the environment instead of punishing the task.
+3. **An upper limit on re-queueing after lease expiry**: a worker going offline so that the lease expires is also treated as an infrastructure error and does not count towards `attempts` either. But once `infra_failures` has reached 3 times `max_attempts`, the next lease expiry ends the task (it goes to the dead letter queue). Otherwise a task that keeps being dispatched to a worker that is never reached would loop without end.
 
-## Effect on AC-M0-5
+## Acceptance points
 
-The acceptance scenario of AC-M0-5 needs to be made clear accordingly: **in "construct samples of retryable failures and persistent failures", "persistent failure" means a user / task error**. The acceptance of infrastructure errors becomes a separate item: consecutive infrastructure failures do not go to the dead letter queue, but the task is ended after the deadline.
-
-This refinement has to be written back to `_shared-baseline.md` and the PRD (the work of the document maintainers; this ADR serves as the basis).
+One point has to be made clear when the behaviour is accepted: **"persistent failure" means an error of the task itself**. Infrastructure errors are accepted as a separate item: an infrastructure failure reported by a worker does not send the task to the dead letter queue, but the task is ended after the deadline, and re-queueing after lease expiry has an upper limit (see above).
 
 ## Consequences
 

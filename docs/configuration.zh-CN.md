@@ -24,7 +24,7 @@
 |---|---|---|---|
 | `--url` | `OHPCD_RUNNER_URL` | 无 | `run`、`register` 必填。写成 `http(s)://主机[:端口]`，末尾的 `/` 被去掉。不能带用户名与口令，带了是配置错误 |
 | `--allow-insecure-http` | `OHPCD_RUNNER_ALLOW_INSECURE_HTTP` | 关 | 只认 `1`。控制面主机不是 `localhost` 或回环地址而用 `http` 时，没有它就是配置错误；有它则照常启动并打一条警告 |
-| `--ticket-file` | `OHPCD_RUNNER_TICKET_FILE` | 无 | 一次性票据文件的路径，注册成功即删 |
+| `--ticket-file` | `OHPCD_RUNNER_TICKET_FILE` | 无 | 一次性票据文件的路径。Runner 只在它是普通文件（不跟随符号链接）、不超过 4 KiB、不给组与其他用户权限时才读，否则按需要新票据处理（退出码 5）；注册成功即删 |
 | 无 | `OHPCD_RUNNER_TICKET` | 无 | 票据原文，与票据文件二选一 |
 | `--state-dir` | `OHPCD_RUNNER_STATE_DIR` | `/var/lib/ohpcd-runner` | 不能为空。Runner 创建它时权限为 `0700` |
 | `--work-root` | `OHPCD_RUNNER_WORK_ROOT` | `<状态目录>/work` | Runner 创建它时权限为 `0700`。已存在的目录权限过宽时，Linux 上启动时收紧到 `0700`，收紧不了就不启动 |

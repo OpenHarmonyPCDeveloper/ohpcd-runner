@@ -5,11 +5,13 @@
 #   目标：ohos（缺省）| linux-arm64 | linux-amd64 | all
 #     ohos         GOOS=linux GOARCH=arm64 -tags ohos：平台默认 = harmonyos / degraded / 沙箱 PATH
 #     linux-*      通用 Linux：平台默认 = linux / workspace
-#   --sign        ohos 目标再用 DevEco 的 binary-sign-tool 自签（hap bin 方案要求，API ≥ 24），
+#   --sign        ohos 目标再用 DevEco 的 binary-sign-tool 做代码签名（hap bin 方案要求，API ≥ 24），
 #                 顺带写入 .permission 节（scripts/ohos-perm.json）；产物多一份 ohpcd-runner.signed
+#                 缺省自签（开发期）；给出 OHPCD_SIGN_CERTFILE / OHPCD_SIGN_KEYSTORE / OHPCD_SIGN_KEYALIAS
+#                 三个环境变量时改用证书签名（正式包），说明见 scripts/sign-ohos.sh
 #
 # 产物：dist/<目标>/ohpcd-runner（+ ohpcd-runner.signed）、SHA256SUMS、VERSION
-# 版本信息经 -ldflags 注入。版本号缺省为 0.0.2（VERSION 环境变量可覆盖）；
+# 版本信息经 -ldflags 注入。版本号缺省为 0.0.3（VERSION 环境变量可覆盖）；
 # 构建提交号与构建时间另行注入，用来区分一次构建（工作区有改动时提交号后面加 .dirty）。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +29,7 @@ for a in "$@"; do [ "$a" = "--sign" ] && do_sign=1; done
 cd "$root"
 commit="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 dirty="$(git status --porcelain -- . 2>/dev/null | grep -q . && echo .dirty || true)"
-version="${VERSION:-0.0.2}"
+version="${VERSION:-0.0.3}"
 date_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ldflags="-s -w -X github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version.Version=${version} -X github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version.Commit=${commit}${dirty} -X github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version.Date=${date_utc}"
 

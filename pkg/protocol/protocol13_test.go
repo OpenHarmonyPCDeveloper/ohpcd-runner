@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -15,7 +15,7 @@ func TestProtocol13Constants(t *testing.T) {
 	if Version13 != "runner-protocol/1.3" || ProtocolVersion13 != "1.3" {
 		t.Errorf("协议 1.3 的版本常量不对：Version13=%q ProtocolVersion13=%q", Version13, ProtocolVersion13)
 	}
-	// 旧的常量一个都不动：控制面的 Go 模块复用这个包，门槛判断处继续用它们
+	// 已有的常量一个都不动：控制面的 Go 模块复用这个包，门槛判断处继续用它们
 	if Version11 != "runner-protocol/1.1" || ProtocolVersion11 != "1.1" {
 		t.Errorf("1.1 的常量不该变：Version11=%q ProtocolVersion11=%q", Version11, ProtocolVersion11)
 	}
@@ -45,7 +45,7 @@ func TestRegisterBodyCarriesProtocolVersion13(t *testing.T) {
 	}
 }
 
-// 认领应答里的 task_credential 可缺省：有就解出来，没有、为 null、写坏了都是 nil（照旧用工位令牌）。
+// 认领应答里的 task_credential 可缺省：有就解出来，没有、为 null、写坏了都是 nil（这时任务级请求用工位令牌）。
 func TestClaimResponseTaskCredentialOptional(t *testing.T) {
 	const head = `{"task":{"task_id":"t1","type":"ci.job","mode":"inline","priority":1,"payload":{}},"lease":{"fencing_token":1,"lease_expires_at":"2099-01-01T00:00:00Z","lease_ttl_sec":60}`
 	for _, tc := range []struct {

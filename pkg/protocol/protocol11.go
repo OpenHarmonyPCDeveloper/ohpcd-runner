@@ -1,11 +1,11 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package protocol
 
-// 协议 1.1 新增的常量与类型（规格：PROTOCOL.md §3.16–§3.22）。只增加不修改：
-// 1.0 的类型、字段名与取值都不变；新字段一律有才带（指针 + omitempty），只讲 1.0 的控制面照常工作。
+// 协议 1.1 的常量与类型（PROTOCOL.md §3.16–§3.22）。与 1.0 兼容：
+// 1.0 的类型、字段名与取值都保留；1.1 的字段一律有才带（指针 + omitempty），只讲 1.0 的控制面照常工作。
 //
 // 这个包被控制面的 Go 模块复用，所以这里只加不减：已有的标识符一个都不动。
 
@@ -13,17 +13,17 @@ import "encoding/json"
 
 /* ───────── 版本 ───────── */
 
-// Version11 是本二进制讲的协议版本，写法同 Version（runner-protocol/<主>.<次>）。
-// 它进本地身份信息与注册指纹：协议版本变了，控制面那边的登记就过时了，启动时要重新注册。
-// Version 的取值不变——控制面那边还按它理解只讲 1.0 的工位。
+// Version11 是协议 1.1 的版本号，写法同 Version（runner-protocol/<主>.<次>）。
+// 协议版本进本地身份信息与注册指纹：协议版本变了，控制面那边的登记就过时了，启动时要重新注册。
+// Version 的取值是 1.0——控制面那边按它理解只讲 1.0 的工位。
 const Version11 = "runner-protocol/1.1"
 
-// ProtocolVersion11 是注册请求里 protocol_version 字段的取值（规格第 2 节：本版发 "1.1"；不带按 1.0 理解）。
+// ProtocolVersion11 是注册请求里 protocol_version 字段的取值（PROTOCOL §3.1：讲 1.1 的工位发 "1.1"；不带按 1.0 理解）。
 const ProtocolVersion11 = "1.1"
 
 /* ───────── 任务树接口 ───────── */
 
-// 任务树接口的四种请求（规格第 4–7 节）。认领应答的 task.protocol.task_api 里列的就是这些名字，
+// 任务树接口的四种请求（PROTOCOL §3.16–3.19）。认领应答的 task.protocol.task_api 里列的就是这些名字，
 // 回环任务接口的请求种类也叫这个名字。
 const (
 	TreeAPIDelegate = "delegate"
@@ -40,14 +40,14 @@ func IsTreeAPIKind(name string) bool {
 	return name == TreeAPIDelegate || name == TreeAPIAsk || name == TreeAPIReturn || name == TreeAPIRequestApproval
 }
 
-// 任务树接口应答里 state 的取值（规格第 4–6 节）。
+// 任务树接口应答里 state 的取值（PROTOCOL §3.16–3.18）。
 const (
 	TreeStateOpen         = "open"          // 委派成功 / 需要人回答或批准：后两者从这一刻起租约不再属于工位
 	TreeStateAutoRejected = "auto_rejected" // 文本疑似提示词注入，任务已终结
 	TreeStateNotRequired  = "not_required"  // 申请审批：不需要批准，作业继续
 )
 
-/* ───────── 任务树相关的状态（规格第 10 节） ───────── */
+/* ───────── 任务树相关的状态（PROTOCOL §3.22） ───────── */
 
 // 三个状态都不持有租约、不占用工位。心跳应答的 task_status 出现它们，说明这次租约已经交还，
 // 工位应当停止手头的作业。
@@ -62,16 +62,16 @@ func IsHandedBackStatus(status string) bool {
 	return status == StatusWaitingChildren || status == StatusWaitingAnswer || status == StatusReadyToResume
 }
 
-/* ───────── 认领应答里新加的字段 ───────── */
+/* ───────── 认领应答里 1.1 的字段 ───────── */
 
-// lenient 是新字段共用的记法：解不动时不让整个认领应答解码失败，只把原因记下来（见各类型的 UnmarshalJSON）。
-// 认领应答里的新字段写坏了，不该让工位连认领都做不成——那会把工位卡在退避里，别的任务也领不到。
+// lenient 是 1.1 的可选字段共用的记法：解不动时不让整个认领应答解码失败，只把原因记下来（见各类型的 UnmarshalJSON）。
+// 认领应答里 1.1 的字段写坏了，不该让工位连认领都做不成——那会把工位卡在退避里，别的任务也领不到。
 type lenient struct{ bad error }
 
 // Problem 返回这个字段解不开的原因；nil = 字段合法（或不是从 JSON 解出来的）。
 func (l lenient) Problem() error { return l.bad }
 
-// TaskTree 是任务在任务树里的位置（规格第 3 节，认领应答的 task.tree）。根任务的 depth 是 0、parent_task_id 是 null；
+// TaskTree 是任务在任务树里的位置（PROTOCOL §3.2，认领应答的 task.tree）。根任务的 depth 是 0、parent_task_id 是 null；
 // 子任务的 depth 是父任务的 depth 加一。
 type TaskTree struct {
 	lenient
@@ -80,7 +80,7 @@ type TaskTree struct {
 	ParentTaskID *string `json:"parent_task_id"`
 }
 
-// UnmarshalJSON 解不动时把字段清成零值并记下原因，不返回错误：写坏的 tree 按没有处理（1.0 的行为）。
+// UnmarshalJSON 解不动时把字段清成零值并记下原因，不返回错误：写坏的 tree 按没有处理（与不在任务树里的任务一样）。
 func (t *TaskTree) UnmarshalJSON(b []byte) error {
 	type plain TaskTree
 	var p plain
@@ -92,15 +92,15 @@ func (t *TaskTree) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// TaskProtocol 是任务对协议的要求（规格第 3 节，认领应答的 task.protocol）：任务要求 1.1 时才有。
-// TaskAPI 列出这个任务允许经回环任务接口调用的种类，本版固定为 delegate / ask / return / request-approval 四项。
+// TaskProtocol 是任务对协议的要求（PROTOCOL §3.2，认领应答的 task.protocol）：任务要求 1.1 时才有。
+// TaskAPI 列出这个任务允许经回环任务接口调用的种类，1.1 里固定为 delegate / ask / return / request-approval 四项。
 type TaskProtocol struct {
 	lenient
 	MinVersion string   `json:"min_version"`
 	TaskAPI    []string `json:"task_api"`
 }
 
-// UnmarshalJSON 同 TaskTree：写坏的 protocol 按没有处理（不给步骤任务接口，同 1.0）。
+// UnmarshalJSON 同 TaskTree：写坏的 protocol 按没有处理（不给步骤任务接口，与不带 task.protocol 的任务一样）。
 func (t *TaskProtocol) UnmarshalJSON(b []byte) error {
 	type plain TaskProtocol
 	var p plain
@@ -112,7 +112,7 @@ func (t *TaskProtocol) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Resume 是续做的准备（规格第 8 节，认领应答顶层的 resume）：任务是续做时才有。
+// Resume 是续做的准备（PROTOCOL §3.20，认领应答顶层的 resume）：任务是续做时才有。
 type Resume struct {
 	lenient
 	// Kind 取 children（等子任务）或 answer（等回答）。
@@ -147,7 +147,7 @@ func (r *Resume) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// ResumeChild 是一次委派的结果（规格第 8 节「等子任务」）。
+// ResumeChild 是一次委派的结果（PROTOCOL §3.20「等子任务」）。
 type ResumeChild struct {
 	TaskID       string `json:"task_id"`
 	DelegationID string `json:"delegation_id"`
@@ -162,14 +162,14 @@ type ResumeChild struct {
 	Artifact *ResumeArtifactRef `json:"artifact,omitempty"`
 }
 
-// ResumeArtifactRef 是子任务的产物引用（规格第 8 节）：Ref 是产物接口返回的 result_ref。
+// ResumeArtifactRef 是子任务的产物引用（PROTOCOL §3.20）：Ref 是产物接口返回的 result_ref。
 type ResumeArtifactRef struct {
 	Ref    string `json:"ref"`
 	Sha256 string `json:"sha256"`
 	Bytes  int64  `json:"bytes"`
 }
 
-// ResumeQuestion 是续做时带回的提问（规格第 8 节「等回答」）。Kind 取 ask 或 approval。
+// ResumeQuestion 是续做时带回的提问（PROTOCOL §3.20「等回答」）。Kind 取 ask 或 approval。
 type ResumeQuestion struct {
 	QuestionID string   `json:"question_id"`
 	Kind       string   `json:"kind"`
@@ -178,7 +178,7 @@ type ResumeQuestion struct {
 	Options    []string `json:"options"`
 }
 
-// ResumeAnswer 是提问得到的回答（规格第 8 节）。Status 取 answered / approved / timeout；
+// ResumeAnswer 是提问得到的回答（PROTOCOL §3.20）。Status 取 answered / approved / timeout；
 // timeout 时 Value 为 nil，由任务自己决定接下来怎么做。
 type ResumeAnswer struct {
 	Status string  `json:"status"`
@@ -190,7 +190,7 @@ type ResumeAnswer struct {
 
 /* ───────── 申请审批（1.1） ───────── */
 
-// RequestApprovalBody 是申请审批（规格第 6 节）的请求体。它与 3.9 的 ask-approval 是两件事：
+// RequestApprovalBody 是申请审批（PROTOCOL §3.18）的请求体。它与 §3.9 的 ask-approval 是两件事：
 // ask-approval 让任务停在 waiting_human、工位不释放；这里的申请让人批准的同时释放工位，批准后任务重新排队、被认领后续做。
 type RequestApprovalBody struct {
 	Action RequestApprovalAction `json:"action"`

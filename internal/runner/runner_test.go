@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -401,7 +401,7 @@ func (f *fixture) storedIdentity(t *testing.T, ttl time.Duration, renewBefore in
 		ExpiresAt: time.Now().UTC().Add(ttl).Format(time.RFC3339), HeartbeatIntervalSec: 1, RenewBeforeSec: renewBefore,
 		Hostname: f.cfg.Hostname, IsolationLevel: isolation.Workspace, Version: protocol.Version13,
 		RegisteredAt: time.Now().UTC().Format(time.RFC3339), RegFingerprint: f.r.fingerprint(),
-		// 现在这个控制面签发的身份（协议 1.3 起身份记录带控制面地址；不带的旧记录按不一致处理，不会直接使用）
+		// 现在这个控制面签发的身份（协议 1.3 的身份记录带控制面地址；不带的旧记录按不一致处理，不会直接使用）
 		ControlEndpoint: protocol.EndpointOf(f.cfg.BaseURL),
 	}
 	if err := f.store.Save(id); err != nil {

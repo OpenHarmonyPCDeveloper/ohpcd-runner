@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -361,15 +361,20 @@ func finishCmd(ctx, cctx context.Context, cmd *exec.Cmd, err error, stdout, stde
 }
 
 func (b *WorkspaceBackend) Cleanup(dir *TaskDir) bool {
+	cleaned, _ := b.CleanupWithProblem(dir)
+	return cleaned
+}
+
+// CleanupWithProblem 同 Cleanup，另外给出没清干净的原因（哪些路径还在、删除时的错误，见 cleanup.go）。
+// 可以重复调用：残留进程只在第一次调用时处理一遍，之后只删目录。
+func (b *WorkspaceBackend) CleanupWithProblem(dir *TaskDir) (bool, string) {
 	if !ValidTaskID(dir.TaskID) {
-		return false
+		// 说明里不带路径：路径里有任务号原文，写法不对的任务号不回显（见 ValidTaskID）
+		return false, "任务号不合规，没有清理任务目录"
 	}
 	// 先结束这个任务留下的残留进程（后台进程、孤儿），再删目录（见 reaper.go）
 	b.stopStray(dir)
-	_ = os.RemoveAll(dir.Host)
-	_ = os.RemoveAll(dir.AuxDir())
-	gone := func(p string) bool { _, err := os.Stat(p); return os.IsNotExist(err) }
-	return gone(dir.Host) && gone(dir.AuxDir())
+	return removeTaskDirs(dir.Host, dir.AuxDir())
 }
 
 func (b *WorkspaceBackend) Evidence(dir *TaskDir) map[string]string { return map[string]string{} }
@@ -402,7 +407,7 @@ func (b *WorkspaceBackend) SelfCheck(ctx context.Context) (Caps, map[string]stri
 
 // outputWriters 给子进程的 stdout / stderr 接收集器，两个后端共用。各自的 tailWriter 照旧收尾巴（RunResult 带回的
 // 还是它）；RunSpec.Output 给了就每路再多接一个写入器，按到达顺序交给它。没给时两个收集器就是 tailWriter 本身，
-// 与没有 Output 这个入口时一字不差。
+// 只收尾巴，不另交一份。
 func outputWriters(spec RunSpec) (cmdStdout, cmdStderr io.Writer, stdout, stderr *tailWriter) {
 	stdout, stderr = &tailWriter{max: outputCap}, &tailWriter{max: outputCap}
 	if noOutput(spec.Output) {

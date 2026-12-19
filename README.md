@@ -2,6 +2,8 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
+[![CI](https://github.com/OpenHarmonyPCDeveloper/ohpcd-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/OpenHarmonyPCDeveloper/ohpcd-runner/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/OpenHarmonyPCDeveloper/ohpcd-runner)](https://github.com/OpenHarmonyPCDeveloper/ohpcd-runner/releases) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 The worker-side runner of the OHPCD CI service. It connects to a control plane over HTTPS, claims tasks, runs each one inside the isolation level the worker declared, and reports results, logs and artifacts back. HarmonyOS PCs are workers among others. It can also register with a GitHub repository as a self-hosted runner and run the jobs of that repository without a control plane (experimental).
 
 The runner is one static binary written in Go with the standard library only. The same code runs as a Linux service, inside a HarmonyOS application package, or on an edge device.
@@ -24,7 +26,7 @@ The design is described in [docs/architecture.md](docs/architecture.md), and the
 | `ci.actions` | GitHub Actions jobs: `uses` steps with a built-in `actions/checkout`, composite and JavaScript actions, expressions, workflow commands, job logs, and cancellation with `always()` steps |
 | External executors | Task handlers that a host application attaches |
 
-The protocol is runner-protocol/1.3. [`protocol/PROTOCOL.md`](protocol/PROTOCOL.md) is its reference text. It is still marked as a draft. [`protocol/expr-cases.json`](protocol/expr-cases.json) is the expression corpus on which the control plane and the runner must agree. What a job can rely on is listed in [docs/job-runtime.md](docs/job-runtime.md), and what is not supported yet in [docs/known-limitations.md](docs/known-limitations.md). With GitHub as the task source, the same executor runs the jobs of the workflows of the repository.
+The protocol is runner-protocol/1.3; minor version 1.4 adds two optional fields to the worker-level heartbeat. [`protocol/PROTOCOL.md`](protocol/PROTOCOL.md) is its reference text. It is still marked as a draft. [`protocol/expr-cases.json`](protocol/expr-cases.json) is the expression corpus on which the control plane and the runner must agree. What a job can rely on is listed in [docs/job-runtime.md](docs/job-runtime.md), and what is not supported yet in [docs/known-limitations.md](docs/known-limitations.md). With GitHub as the task source, the same executor runs the jobs of the workflows of the repository.
 
 ## Build
 
@@ -33,10 +35,10 @@ Go 1.27 or later. There are no other dependencies.
 ```bash
 scripts/build.sh linux-amd64     # dist/linux-amd64/ohpcd-runner
 scripts/build.sh linux-arm64
-scripts/build.sh ohos --sign     # for a HarmonyOS application package; self-signed, for development
+scripts/build.sh ohos --sign     # for a HarmonyOS application package; adds a signed binary to the output
 ```
 
-Each output directory holds the binary, a `VERSION` file and `SHA256SUMS`. Set the version with `VERSION=x.y.z`. The commit and the build time are recorded in the binary and shown by `ohpcd-runner version`. `make build` runs the first command.
+Each output directory holds the binary, a `VERSION` file and `SHA256SUMS`. With `--sign`, the `ohos` build also holds `ohpcd-runner.signed`, the signed binary that goes into the application package. `scripts/sign-ohos.sh` signs it self-signed, or with a certificate when the certificate, the keystore and the key alias are given in environment variables (see [docs/development.md](docs/development.md)). Set the version with `VERSION=x.y.z`. The commit and the build time are recorded in the binary and shown by `ohpcd-runner version`. `make build` runs the first command.
 
 ## Run
 

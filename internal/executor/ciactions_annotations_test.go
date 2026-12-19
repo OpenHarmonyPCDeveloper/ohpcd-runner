@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -265,7 +265,7 @@ func TestActionsAnnotationsInResult(t *testing.T) {
 	}
 }
 
-// 没有注解的作业：结果文件里没有 annotations 这一项（与从前逐字节一致）。
+// 没有注解的作业：结果文件里没有 annotations 这一项（annotations_dropped 也不出现）。
 func TestActionsNoAnnotationsKey(t *testing.T) {
 	skipWithoutBash(t)
 	h := newActionsHarness(t, actionsBasePath(t, "bash"))

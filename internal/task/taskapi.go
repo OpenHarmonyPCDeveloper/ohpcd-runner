@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -30,12 +30,12 @@ import (
 //
 // `ohpcd-runner tasktool …` 子命令只是这个接口的命令行外壳。
 //
-// 协议 1.1 起另有两样：
+// 另有两样（协议 1.1）：
 //
 //	POST {url}/delegate|/ask|/request-approval|/return   任务树请求：请求体原样转给控制面，应答原样带回（见 run.handleTree）
 //	受限令牌（allowRestricted）          给 ci.job 的步骤用：只认 ctx、report 与 task_api 里列出的任务树请求
 //
-// 完整令牌的权限不变。被控制面拒绝的任务树请求按原样的状态码与 error 对象回应答，并带 X-Ohpcd-Relayed 头。
+// 完整令牌能调用以上全部接口。被控制面拒绝的任务树请求按原样的状态码与 error 对象回应答，并带 X-Ohpcd-Relayed 头。
 type taskAPI struct {
 	URL   string
 	Token string

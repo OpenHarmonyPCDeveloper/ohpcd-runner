@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -16,7 +16,7 @@ import (
 /* ───────── 资源上限 ─────────
  *
  * ::set-output:: 写的输出、::add-mask:: 登记的值都留在 Runner 进程自己的内存里（任务的资源上限管不到它），
- * 所以都有上限。下面按审计复现用例的规模断言修复后的行为。
+ * 所以都有上限。下面的用例按「每条 60 KiB、上千条」这样的规模断言到了上限之后的行为。
  */
 
 // errorLineCounter 数日志里的两类错误行（命令处理出错留的那两行），不留内容——超限的命令行很长。
@@ -54,7 +54,7 @@ func outputsBytes(f *commandFilter) (entries, total int) {
 }
 
 // ::set-output:: 写的输出合计（名字 + 值）超过上限的那一条不记，按命令处理出错（这一步因此失败）：
-// 上限与 GITHUB_OUTPUT 的相同。审计用例的规模是每条 60 KiB、2000 条（修复前全部保留，合计 117 MiB）。
+// 上限与 GITHUB_OUTPUT 的相同。用例的规模是每条 60 KiB、2000 条。
 func TestCommandFilterSetOutputByteLimit(t *testing.T) {
 	count := &errorLineCounter{}
 	f := testFilter(count, nil)
@@ -165,8 +165,8 @@ func TestCommandFilterAddMaskLimit(t *testing.T) {
 	}
 }
 
-// 审计用例的规模：1000 条 ::add-mask::、每条 60 KiB（修复前 1000 个值全部留在 Runner 里，合计 59 MiB）。
-// 现在登记的值合计不超过 maxMaskBytes，其余每一条留一行提醒。
+// 用例的规模：1000 条 ::add-mask::、每条 60 KiB。
+// 登记的值合计不超过 maxMaskBytes，其余每一条留一行提醒。
 func TestCommandFilterAddMaskRetainedIsBounded(t *testing.T) {
 	warnings := &lineCounter{prefix: []byte("##[warning]")}
 	var m masker

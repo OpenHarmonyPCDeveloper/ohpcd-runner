@@ -1,8 +1,8 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// Package identchan：Runner 与工位应用之间的身份通道（设计稿第 5 节）。
+// Package identchan：Runner 与工位应用之间的身份通道。
 //
 // 工位应用把工位令牌存进系统密钥库，启动 Runner 时把一对 AF_UNIX 套接字的一端作为 3 号描述符交给 Runner。
 // Runner 通过这条通道向工位应用取用、保存、清除身份和索取票据，自己不把令牌写到磁盘上。
@@ -20,7 +20,7 @@
 // Runner 不再认领新任务，手上的任务跑完并上报之后以退出码 6 退出。
 //
 // 通道必须是一对套接字，不能是管道：同一个用户的作业进程能再次打开 Runner 手里的管道，套接字不能。
-// 作业进程也不能经 /proc/<Runner 进程号>/fd 打开这条通道（2026-12-10 在真机上验证过）。
+// 作业进程也不能经 /proc/<Runner 进程号>/fd 打开这条通道（在真机上验证过）。
 package identchan
 
 import (

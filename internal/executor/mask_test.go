@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -183,7 +183,7 @@ func TestMaskerRegexWithMultiLineValue(t *testing.T) {
 	}
 }
 
-// referenceFilter 是改过滤算法之前的写法（每个位置对全部已登记的值逐个比较），留在这里当对照。
+// referenceFilter 是逐个比较的对照写法（每个位置对全部已登记的值逐个比较），留在这里当对照。
 func referenceFilter(m *masker, held, p []byte) (out, keep []byte) {
 	buf := append(append(make([]byte, 0, len(held)+len(p)), held...), p...)
 	if m.longest <= 1 {
@@ -276,8 +276,8 @@ func TestMaskerFilterMatchesReference(t *testing.T) {
 	}
 }
 
-// 登记不再每条排一次序，过滤先按首字节筛：4000 个值（仓库密钥不限条数）时登记与过滤 16 KiB 的代价。
-// 修复前在同一规模下的实测：登记 149～261 ms，过滤 16 KiB 505～929 ms（每个字节对全部的值各比一次）。
+// 登记不逐条重排、过滤先按首字节筛：4000 个值（仓库密钥不限条数）时登记与过滤 16 KiB 的代价。
+// 逐个比较的写法在同一规模下实测：登记 149～261 ms，过滤 16 KiB 505～929 ms（每个字节对全部的值各比一次）。
 // 这里只给宽松的上限，慢机器上也不该误报。
 func TestMaskerRegistrationAndFilterCost(t *testing.T) {
 	m := &masker{}

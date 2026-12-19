@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -66,11 +66,20 @@ func (r *run) handBack(why string) {
 func (r *run) finishHandedBack() *Result {
 	r.endCancelGrace() // 执行器已经返回：交还后的宽限期到此为止
 	r.stopHeartbeats()
-	cleaned := false
-	cleaned = r.cleanup()
+	cleaned := r.cleanup()
 	r.running.Store(false)
 	why, _ := r.handWhy.Load().(string)
-	r.log.Info("task 已交还控制面，本地已清理", r.kv("why", why, "cleaned", cleaned)...)
+	extra := r.kv("why", why, "cleaned", cleaned)
+	if r.cleanErr != "" {
+		// 没能清掉任务目录：这里不发进度，原因只记在日志里
+		extra = append(extra, "clean_error", r.cleanErr)
+	}
+	// 目录交给 Runner 之后由它隔一段时间再清；清掉之前工位不接新任务
+	msg := "task 已交还控制面，本地已清理"
+	if !cleaned {
+		msg = "task 已交还控制面，任务目录没能清掉：交给 Runner 稍后再清，清掉之前工位不接新任务"
+	}
+	r.log.Info(msg, extra...)
 	return &Result{TaskID: r.task.TaskID, Outcome: HandedBack, HandBack: why}
 }
 
@@ -197,7 +206,7 @@ func parseTreeReply(data json.RawMessage) treeReply {
 	return reply
 }
 
-// handBackReason 看任务树接口的成功应答，判断租约是不是就此交还了控制面（规格第 5–7 节）。空串 = 没有交还。
+// handBackReason 看任务树接口的成功应答，判断租约是不是就此交还了控制面（PROTOCOL §3.17–3.19）。空串 = 没有交还。
 // 回环任务接口与执行器接口都经 handBackFromReply 调它，判定只有这一份。
 func handBackReason(kind string, data json.RawMessage) string {
 	reply := parseTreeReply(data)
@@ -211,9 +220,9 @@ func handBackReason(kind string, data json.RawMessage) string {
 //
 //   - ask：成功即交还，没有一种「提问成功了但作业可以继续」的情况。state 为 open（等人回答）或
 //     auto_rejected（疑似提示词注入，任务已终结）时原因是 ask:<state>；别的取值、缺失的 state 是 ask:unknown
-//   - request-approval（规格第 6 节）：只有 state 为 not_required（不需要批准）时不交还，作业继续；open、
+//   - request-approval（PROTOCOL §3.18）：只有 state 为 not_required（不需要批准）时不交还，作业继续；open、
 //     auto_rejected 以及任何不认识或缺失的 state 都按已交还处理，原因是 request-approval:<state> 或 request-approval:unknown
-//   - return：成功即交还（应答的 task_status 是 waiting_children）；别的取值也按交还处理——规格写明应答 200 租约就此结束
+//   - return：成功即交还（应答的 task_status 是 waiting_children）；别的取值也按交还处理——PROTOCOL §3.19 写明应答 200 租约就此结束
 //   - delegate：不交还，父任务继续执行
 func handBackReasonOf(kind, state, taskStatus string) string {
 	known := state == protocol.TreeStateOpen || state == protocol.TreeStateAutoRejected

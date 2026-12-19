@@ -1,10 +1,10 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package protocol
 
-// 协议 1.1 新增的端点（PROTOCOL.md §3.16–3.21）。只增加不修改：1.0 的 call / responseError 与各端点方法原样不动。
+// 协议 1.1 的端点（PROTOCOL.md §3.16–3.21）。与 1.0 兼容：1.0 的 call / responseError 与各端点方法原样不动。
 //
 // 任务树接口（委派、向人提问、申请审批、交还工位）的请求体与应答都带结构化的附加信息，而且以后还会加字段，
 // 所以这里不把 data 定成结构体：请求体原样发出，应答的 data / error 原样带回，由调用方决定怎么用。
@@ -225,14 +225,14 @@ func (c *Client) FetchResumeArtifact(ctx context.Context, token, taskID string, 
 
 /* ───────── 1.0 接口的补充 ───────── */
 
-// ResultStatus 是 /result 应答里工位用得上的部分：Status 取 verifying（进入验收），或——协议 1.1 起——
+// ResultStatus 是 /result 应答里工位用得上的部分：Status 取 verifying（进入验收），或协议 1.1 的
 // waiting_children（任务还有未结束的委派，转去等子任务，属于正常情况）。
 type ResultStatus struct {
 	Status string `json:"status"`
 }
 
-// ResultWithStatus 同 Result，另外把应答解出来：协议 1.1 起 status 可能是 waiting_children，调用方要据此打日志。
-// Result 保持原样（仍然丢弃应答）。
+// ResultWithStatus 同 Result，另外把应答解出来：status 可能是协议 1.1 的 waiting_children，调用方要据此打日志。
+// Result 不解应答，仍然丢弃。
 func (c *Client) ResultWithStatus(ctx context.Context, token, taskID string, fencing int, body ResultBody) (*ResultStatus, error) {
 	return call[ResultStatus](ctx, c, http.MethodPost, taskPath(taskID, "/result"), reqOpts{
 		token: token, fencing: AsFencing(fencing), body: body,

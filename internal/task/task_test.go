@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -268,7 +268,7 @@ func withoutHeartbeats(ops []string) []string {
 	return out
 }
 
-// ci.actions 任务（PROTOCOL §3.13）：作业没成功 ≠ 任务失败——不管是步骤失败还是本阶段不执行的写法，
+// ci.actions 任务（PROTOCOL §3.13）：作业没成功 ≠ 任务失败——不管是步骤失败还是执行器不支持的写法，
 // 任务都照常 completed（结果文件当产物上传 + /result），作业结论随 result_summary 带出，不走 /fail。
 func TestCIActionsJobConclusionIsReportedNotFailed(t *testing.T) {
 	skipNoShell(t)
@@ -291,7 +291,7 @@ func TestCIActionsJobConclusionIsReportedNotFailed(t *testing.T) {
 			map[string]any{"name": "never", "run": "touch never.txt"},
 		}, "failure", "步骤 1（boom）以退出码 3 失败", 5, "boom/failure/failure after/success/success never/skipped/skipped"},
 		{"成功", "t-actions-ok", []any{map[string]any{"name": "hi", "run": "echo hello"}}, "success", nil, 2, "hi/success/success"},
-		{"本阶段不执行的写法：预检不过一步不跑，任务照样完成", "t-actions-unsupported", []any{
+		{"执行器不支持的写法：预检不过一步不跑，任务照样完成", "t-actions-unsupported", []any{
 			map[string]any{"run": "touch ran.txt"},
 			map[string]any{"uses": "docker://alpine:3.20"},
 		}, "failure", "unsupported: steps[2].uses（Docker 动作 docker://alpine:3.20 需要 Docker，这台工位不支持）", 1, ""},
@@ -993,7 +993,7 @@ func TestCancelGraceExceededForcesStop(t *testing.T) {
 	}
 }
 
-// 其它任务类型的执行器不认取消通道：收到取消请求立刻停止（同从前租约丢失时的做法），按「被取消」上报——
+// 其它任务类型的执行器不认取消通道：收到取消请求立刻停止（同租约丢失时的做法），按「被取消」上报——
 // 不是基础设施错误，detail 带 cancelled、不带 cancel_grace_exceeded。
 func TestCancelRequestStopsOtherTaskTypes(t *testing.T) {
 	f := newFixture(t)
@@ -1374,7 +1374,7 @@ func TestOpenArtifactRejectsEscapeAndOversize(t *testing.T) {
 	}
 }
 
-// 产物不整份读进内存（审计二 Q-02）：打开时只算出字节数与摘要，正文到发送时才从文件里读。
+// 产物不整份读进内存：打开时只算出字节数与摘要，正文到发送时才从文件里读。
 // 字节数、摘要同直接读文件算出来的一致；「重新打开」给出同样的一份。
 func TestOpenArtifactStreamsFromFile(t *testing.T) {
 	f := newFixture(t)

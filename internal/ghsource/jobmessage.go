@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -68,7 +68,7 @@ type TimelineReference struct {
 	ChangeID int    `json:"changeId"`
 }
 
-// WorkspaceOptions 是作业工作目录的清理方式（这一版不看它，由内置 checkout 的 clean 输入决定）。
+// WorkspaceOptions 是作业工作目录的清理方式（不看它，由内置 checkout 的 clean 输入决定）。
 type WorkspaceOptions struct {
 	Clean string `json:"clean"`
 }
@@ -303,7 +303,7 @@ func DecodeJobMessage(data []byte) (*JobMessage, error) {
 	return &msg, nil
 }
 
-// HasContainer：这个作业要求跑在容器里（作业容器或服务容器）。这一版的执行器不支持。
+// HasContainer：这个作业要求跑在容器里（作业容器或服务容器）。执行器不支持。
 func (m *JobMessage) HasContainer() bool {
 	return notNull(m.JobContainer) || notNull(m.JobServiceContainers)
 }

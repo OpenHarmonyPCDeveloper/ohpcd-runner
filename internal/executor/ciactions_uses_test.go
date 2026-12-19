@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -393,7 +393,7 @@ runs:
 	}
 }
 
-// parseStepFields 新增的形状检查与 job.source / actions_base_url 的解析
+// parseStepFields 的形状检查与 job.source / actions_base_url 的解析
 func TestParseUsesStepShape(t *testing.T) {
 	cases := []struct {
 		what string

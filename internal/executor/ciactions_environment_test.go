@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -121,7 +121,7 @@ func TestActionsEnvironmentResult(t *testing.T) {
 	if _, has := out.Result["environment_url"]; has {
 		t.Error("没有部署地址时结果文件里不该有 environment_url 这一项")
 	}
-	// 没写环境的作业：结果文件里没有这两项（字段顺序与从前逐字节一致）
+	// 没写环境的作业：结果文件里没有这两项（其余字段照常）
 	h3 := newActionsHarness(t, actionsBasePath(t, "bash"))
 	out = h3.mustRun(actionsBashPayload([]any{map[string]any{"run": "true"}}, nil))
 	if m := out.Result; m["environment"] != nil || m["environment_url"] != nil {

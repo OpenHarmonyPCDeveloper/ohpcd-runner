@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -66,7 +66,7 @@ func TestActionsSandboxInsideSymlinkIsFollowed(t *testing.T) {
 	}
 }
 
-// 安全审计 R-01 的端到端核对，要在真沙箱里做：作业在 bubblewrap 沙箱里把文件命令文件换成符号链接，目标在任务目录之外
+// 这一条在真沙箱里做端到端核对：作业在 bubblewrap 沙箱里把文件命令文件换成符号链接，目标在任务目录之外
 // （沙箱里看不到外面的文件，链接照样可以指过去）。第 2 步开始之前 Runner 在宿主侧读这个文件——经任务目录的根句柄读不出去：
 // 按作业的失败结案，说明里只有任务目录里的相对路径，外面那个文件的内容不进后面的步骤与结果。
 func TestActionsSymlinkPlacedInsideSandboxIsNotFollowed(t *testing.T) {

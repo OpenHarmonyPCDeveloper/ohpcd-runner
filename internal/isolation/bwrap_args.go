@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -43,9 +43,9 @@ const cgroupLauncher = `cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)` +
 
 // sandboxStartWrapper 是沙箱里先于作业运行的一小段 shell：往描述符 3 写一个字节，然后原样执行作业命令
 // （exec：进程号不变，参数、环境、工作目录、输入输出都不变）。Runner 在管道的另一头读到这个字节，就知道沙箱已经搭好、
-// 作业马上开始执行（安全审计 R-08）。
+// 作业马上开始执行。
 //
-// 为什么需要它：以前靠标准错误里的「bwrap: 」行判断沙箱没搭起来，而那几行作业自己也写得出来——作业打印一行
+// 为什么需要它：只靠标准错误里的「bwrap: 」行判断沙箱没搭起来并不可靠，那几行作业自己也写得出来——作业打印一行
 // 「bwrap: …」再以 1 退出，就被算成基础设施问题，不算作业失败。这段 shell 只有在沙箱搭好之后才运行得到，它发出的
 // 信号作业收不回去；沙箱没搭好时它没有运行，也就没有信号。
 //
@@ -220,7 +220,7 @@ func unitSafe(taskID string) string {
 // started 为真表示收到了沙箱里的启动信号（见 sandboxStartWrapper）：沙箱已经搭好，作业开始执行过。之后的失败都是作业
 // 自己的——它以 1 退出，或者它要运行的程序不存在。这时标准错误里的「bwrap: 」行不作为依据：作业自己也写得出来。
 //
-// 没有启动信号时（这台机器上启动信号不可用，或者沙箱确实没搭好）按原来的办法判断：退出码是 1，并且不像任务命令
+// 没有启动信号时（这台机器上启动信号不可用，或者沙箱确实没搭好）按标准错误里的报错行判断：退出码是 1，并且不像任务命令
 // 自己退出的——launcher 没进 scope（没有证据文件），或者 bwrap / systemd-run 自己报错。
 func (l *bwrapLauncher) setupFailed(res *RunResult, cgroupWritten, started bool) bool {
 	if res.Aborted || res.TimedOut || res.Code != 1 {

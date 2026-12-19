@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -73,8 +73,8 @@ type RegisterBody struct {
 	Version           string   `json:"version"`
 	IsolationLevel    string   `json:"isolation_level"`
 	TaskTypes         []string `json:"task_types"`
-	// ProtocolVersion 是这个工位讲的协议版本（协议 1.1 新增，可选，规格第 2 节）：本二进制发 "1.3"（ProtocolVersion13）；
-	// 不带按 1.0 理解。Version 仍然是二进制版本，含义不变。
+	// ProtocolVersion 是这个工位讲的协议版本（可选，PROTOCOL §3.1）：本二进制发 "1.3"（ProtocolVersion13）；
+	// 不带按 1.0 理解。Version 是二进制的版本号。
 	ProtocolVersion string `json:"protocol_version,omitempty"`
 }
 
@@ -101,7 +101,7 @@ type ClaimedTask struct {
 	CredentialsScope     []string       `json:"credentials_scope"`
 	DeadlineAt           *string        `json:"deadline_at"`
 	IsolationRequirement string         `json:"isolation_requirement"`
-	// Tree / Protocol 是协议 1.1 新增的可选字段（规格第 3 节）：不在任务树里 / 不要求 1.1 的任务没有。
+	// Tree / Protocol 是认领应答的可选字段（PROTOCOL §3.2）：不在任务树里 / 不要求 1.1 的任务没有。
 	// 解不开时不会让整个认领失败，原因见各自的 Problem 方法。
 	Tree     *TaskTree     `json:"tree,omitempty"`
 	Protocol *TaskProtocol `json:"protocol,omitempty"`
@@ -132,13 +132,13 @@ type ClaimResponse struct {
 	// ClaimWaitMS 只出现在没有任务的应答里（PROTOCOL §3.2 长轮询）：控制面这一次最多等了多少毫秒才回的空。
 	// 请求里没带 wait_ms、或者控制面不支持长轮询时没有这个字段——工位据此退回自己的定时轮询。
 	ClaimWaitMS int `json:"claim_wait_ms,omitempty"`
-	// Resume 是续做的准备（协议 1.1 新增，可选，规格第 8 节）：任务是续做时才有。
+	// Resume 是续做的准备（可选，PROTOCOL §3.20）：任务是续做时才有。
 	Resume *Resume `json:"resume,omitempty"`
-	// Source 说明这个任务的源码怎么取（协议次版本 1.2 新增，可选，PROTOCOL §3.23）：控制面要工位直接向代码托管平台
-	// 取源码时才有。没有这个字段，或者写坏了，都按经控制面转发处理，与从前完全一致。
+	// Source 说明这个任务的源码怎么取（协议 1.2，可选，PROTOCOL §3.23）：控制面要工位直接向代码托管平台
+	// 取源码时才有。没有这个字段，或者写坏了，都按经控制面转发处理。
 	Source *Source `json:"source,omitempty"`
-	// TaskCredential 是这个任务的短期凭据（协议 1.3 新增，可选）：只对以 1.3 登记的工位下发，控制面也可以不下发
-	// （没有这个字段时任务级请求照旧用工位令牌）。只在内存里保存，不落盘、不进日志。
+	// TaskCredential 是这个任务的短期凭据（协议 1.3，可选）：只对以 1.3 登记的工位下发，控制面也可以不下发
+	// （没有这个字段时任务级请求用工位令牌）。只在内存里保存，不落盘、不进日志。
 	TaskCredential *TaskCredential `json:"task_credential,omitempty"`
 }
 
@@ -148,14 +148,18 @@ type HeartbeatBody struct {
 	FencingToken *int    `json:"fencing_token"`
 	RunningTasks int     `json:"running_tasks"`
 	Available    bool    `json:"available"`
+	// RunnerVersion / Cleaning 是协议 1.4 的两个可选字段（PROTOCOL §3.25），只属于**不带任务号**的工位级心跳：
+	// 带任务号的心跳里填了它们也不会发出去（见 protocol14.go 的 MarshalJSON）。它们有才带，不讲 1.4 的控制面照常工作。
+	RunnerVersion string `json:"runner_version,omitempty"`
+	Cleaning      bool   `json:"cleaning,omitempty"`
 }
 
-// HeartbeatResponse 是心跳应答（§3.4）：续租的结果、任务此刻的状态，以及协议 1.3 起换新的任务级凭据。
+// HeartbeatResponse 是心跳应答（§3.4）：续租的结果、任务此刻的状态，以及换新的任务级凭据（协议 1.3）。
 type HeartbeatResponse struct {
 	LeaseExpiresAt *string `json:"lease_expires_at"`
 	Renewed        bool    `json:"renewed"`
 	TaskStatus     *string `json:"task_status"`
-	// TaskCredential：带任务编号的心跳应答里可能带一张新的任务级凭据（协议 1.3 新增，可选；剩余有效期不足三分之一时换新）。
+	// TaskCredential：带任务编号的心跳应答里可能带一张新的任务级凭据（协议 1.3，可选；剩余有效期不足三分之一时换新）。
 	// 旧的那张到它自己的到期时间之前仍然有效。不带任务编号的心跳应答里没有这个字段。
 	TaskCredential *TaskCredential `json:"task_credential,omitempty"`
 }
@@ -185,7 +189,7 @@ type ResultBody struct {
 	ResultSummary map[string]any `json:"result_summary"`
 	ResultRef     *string        `json:"result_ref"`
 	Cost          map[string]any `json:"cost"`
-	// Source 记录这个任务的源码实际上是怎么取的（协议次版本 1.2 新增，可选，PROTOCOL §3.23）：
+	// Source 记录这个任务的源码实际上是怎么取的（协议 1.2，可选，PROTOCOL §3.23）：
 	// 取过源码的任务才带；不带时序列化出来没有这个键，只讲 1.0 / 1.1 的控制面照常工作。
 	Source *ResultSource `json:"source,omitempty"`
 }

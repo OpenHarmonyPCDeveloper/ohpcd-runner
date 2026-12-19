@@ -1,11 +1,11 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package runner
 
-// 协议 1.3 的主循环用例：身份通道（第二部分）、身份记录里的控制面地址（第三部分）、authLost 的并发与重新登记的原因、
-// 任务结束后的续期（第五部分第 9 项）。
+// 主循环用例：身份通道（PROTOCOL §3.24）、身份记录里的控制面地址、authLost 的并发与重新登记的原因、
+// 任务结束后的续期（PROTOCOL §3.12）。
 
 import (
 	"bufio"
@@ -363,7 +363,7 @@ func TestChannelBrokenFinishesRunningTaskBeforeExit(t *testing.T) {
 	}
 }
 
-// 通道模式不读状态目录里旧的身份文件（那是从前文件模式留下的）：经通道要票据重新登记；
+// 通道模式不读状态目录里旧的身份文件（那是文件模式留下的）：经通道要票据重新登记；
 // 旧文件原样不动（也不改名留底），状态目录里没有任何文件含有现在的工位令牌。
 func TestChannelModeIgnoresWorkerFileAndWritesNoToken(t *testing.T) {
 	f := newFixture(t)

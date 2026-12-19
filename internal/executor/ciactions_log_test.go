@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -423,7 +423,7 @@ func TestJobLogWriterLimit(t *testing.T) {
 		{"一次写超了：额度用满就截", []write{{streamOut, 20000}}, true},
 		{"先到上限再写：之后的一概不收", []write{{streamOut, 20000}, {streamOut, 50}}, true},
 		// 一次写入里到了上限：手头攒着的、凑成整条的都先落盘，剩下的额度照样收满再截。
-		// 这一条曾经提前判了截断，最后的额度白白丢掉
+		// 这一条要防的是提前判了截断：那样最后的额度会白白丢掉
 		{"一次写入中途到了上限：额度收满再截", []write{{streamOut, 100}, {streamOut, 20000}}, true},
 		{"两个流交错：一路到了上限，另一路之后的也不再收", []write{{streamOut, 100}, {streamErr, 100}, {streamOut, 20000}, {streamErr, 5}}, true},
 	}

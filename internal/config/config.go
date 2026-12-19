@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -267,7 +267,7 @@ func FromEnv() *Config {
 		}
 	}
 	// WorkRoot 不在这里取缺省：它的缺省值跟着 StateDir 走，而 StateDir 可能随后被命令行改掉
-	//（曾经在这里算死成 /var/lib/ohpcd-runner/work，--state-dir 指到别处时仍去建 /var → 沙箱里 permission denied）
+	//（在这里算死成 /var/lib/ohpcd-runner/work 的话，--state-dir 指到别处时仍会去建 /var → 沙箱里 permission denied）
 	return c
 }
 
@@ -432,7 +432,7 @@ func (c *Config) Validate(needsURL bool) error {
 			return errf("控制面地址里不能带用户名与口令；地址只写 http(s)://主机[:端口]")
 		}
 		// 控制面不在本机时必须用 https：注册票据与工位令牌都是发给控制面的，明文 http 等于把它们交给路上看得到
-		// 流量的人（安全复查 R5-07）。本机（回环地址）上的 http 不出本机，照旧可以。确有需要时用
+		// 流量的人。本机（回环地址）上的 http 不出本机，不受这条限制。确有需要时用
 		// --allow-insecure-http 或 OHPCD_RUNNER_ALLOW_INSECURE_HTTP=1 明确放行，启动时打一条警告。
 		if u.Scheme == "http" && !loopbackHost(u.Hostname()) {
 			if !c.AllowInsecureHTTP {

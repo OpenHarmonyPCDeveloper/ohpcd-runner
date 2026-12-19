@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -274,7 +274,7 @@ func TestSourceDirectGitHostNotInList(t *testing.T) {
 // 测试里用 url.insteadOf 把它改写到本机的测试服务器上，那台服务器用 git 自带的 http-backend 提供一个裸仓库。
 //
 // 配置项的写法以 git 的文档为准，写错了 git 不认、这一项就不起作用，而直连取不到时会悄悄退回控制面转发——
-// 所以要用真实的 git 取到一次来证明这套配置确实放行 https 传输。作为对照，把放行 https 的那一项换成早先写错的
+// 所以要用真实的 git 取到一次来证明这套配置确实放行 https 传输。作为对照，把放行 https 的那一项换成写错的
 // protocol.https（应当是 protocol.https.allow）：同一条命令就被 git 拒绝了。
 func TestSourceDirectGitOverHTTPS(t *testing.T) {
 	bare, sha := makeBareRepo(t)

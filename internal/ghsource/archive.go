@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -52,8 +52,8 @@ var (
 //
 // 带凭据的请求只发给 api.github.com，
 // 凭据是 Basic，用户名固定 x-access-token；接口回一个跳转，跳转的目标只认 https://codeload.github.com，
-// 取的时候不再带凭据。工位上没有 git、连不上 github.com 也能取。官方客户端 2.339.0 下载动作已经改用 git，
-// 接口这一段的线上写法以 2026-12-13 的实测为准。
+// 取的时候不再带凭据。工位上没有 git、连不上 github.com 也能取。官方客户端 2.339.0 下载动作用的是 git，
+// 接口这一段的线上写法以实测为准。
 type ArchiveFetcher struct {
 	// Token 现取作业令牌；nil 或取到空串时不带凭据，只能取公开仓库。
 	Token func() string
@@ -121,7 +121,7 @@ func (f *ArchiveFetcher) Open(ctx context.Context, _ string, spec executor.Sourc
 
 // Download 实现 executor.ArchiveDownloader：按执行器拼好的地址取动作包。
 // 执行器对 github.com 拼的是 codeload.github.com/<owner>/<repo>/tar.gz/<版本>，不带凭据时只能取公开仓库的动作；
-// 这里改成经接口去取，带上作业令牌之后私有仓库的动作也取得到。
+// 这里经接口去取：带上作业令牌之后，私有仓库的动作也取得到。
 func (f *ArchiveFetcher) Download(ctx context.Context, rawURL string) (io.ReadCloser, int64, error) {
 	owner, repo, version, err := f.splitArchiveURL(rawURL)
 	if err != nil {
@@ -209,7 +209,7 @@ func (f *ArchiveFetcher) once(ctx context.Context, u *url.URL, auth string) (*ht
 	if err != nil {
 		return nil, executor.Infra("取压缩包的地址不合法")
 	}
-	// 接口只接受表示要 JSON 的 Accept（2026-12-13 实测：带 application/octet-stream 会被拒绝，回 415
+	// 接口只接受表示要 JSON 的 Accept（实测：带 application/octet-stream 会被拒绝，回 415
 	// 「Unsupported 'Accept' header … Must accept 'application/json'」）；出错时它也用 JSON 说明原因。
 	req.Header.Set("Accept", "application/vnd.github+json")
 	ua := f.UserAgent
@@ -354,7 +354,7 @@ func statusFailure(u *url.URL, status int, h http.Header, msg string) error {
 	}
 }
 
-// tokenHint：作业令牌读不了仓库内容时 GitHub 的说明是 Resource not accessible by integration（2026-12-13 实测）。
+// tokenHint：作业令牌读不了仓库内容时 GitHub 的说明是 Resource not accessible by integration（实测）。
 // 这时补一句怎么改——工作流里 permissions 没有给 contents: read（或者整个设成了空）时，私有仓库的源码取不到。
 func tokenHint(msg string) string {
 	if strings.Contains(strings.ToLower(msg), "not accessible by integration") {

@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -106,7 +106,7 @@ func TestScanIgnoresMissingLocations(t *testing.T) {
 	}
 }
 
-// TestLayoutForEnvPointsElsewhere：环境变量把证书位置改到别处时，按环境变量报告（第三种情况）。
+// TestLayoutForEnvPointsElsewhere：环境变量把证书位置改到别处时，按环境变量报告。
 func TestLayoutForEnvPointsElsewhere(t *testing.T) {
 	base := t.TempDir()
 	other := filepath.Join(base, "other-certs")

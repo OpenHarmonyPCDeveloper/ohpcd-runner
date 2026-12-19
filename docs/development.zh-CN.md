@@ -20,12 +20,13 @@ internal/
   miniyaml/              action.yml 用的 YAML 子集解析器（零依赖，1 MiB 上限）
   executor/              ci.job / ci.actions / 外部执行器；ci.actions 的 uses 步骤（内置 actions/checkout、复合动作、JS 动作）与 tar.gz 安全解包
   task/                  单任务生命周期：心跳、start、执行、fetch、产物、作业日志、清理、result / fail；租约丢失立刻停
+  transcript/            实时记录：状态目录 `jobs/<任务编号>.ndjson`，给宿主应用显示每个任务的步骤进度与作业输出
   runner/                主循环：并发槽位、节拍、续期、退避重连、401 重注册、关停
   version/               版本 / commit / 构建时间
   testutil/fakecontrol/  测试用假控制面
 pkg/                     给别的模块复用的包（internal/ 下的包只有本模块能用）
   expr/                  Actions 表达式子集的解析 + 求值 + `${{ }}` 模板（纯函数）
-  protocol/              runner-protocol 的类型 + 客户端（1.0 起，含到 1.3 的扩展）（信封解包，错误类型化：401 / 409 / 429 可判别；不跟随重定向，不自动重试）；
+  protocol/              runner-protocol 1.0 到 1.4 的类型 + 客户端（登记时的版本号仍是 1.3；信封解包，错误类型化：401 / 409 / 429 可判别；不跟随重定向，不自动重试）；
                          控制面 Go 版按同一份类型实现服务端
   logx/                  日志 + 密钥遮蔽；写入永不阻塞
 ```
@@ -39,14 +40,19 @@ pkg/                     给别的模块复用的包（internal/ 下的包只有
 
 ```bash
 scripts/build.sh                 # = ohos：GOOS=linux GOARCH=arm64 -tags ohos → dist/ohos/ohpcd-runner
-scripts/build.sh ohos --sign     # 再用 DevEco 的 binary-sign-tool 自签 + 写 .permission 节 → ohpcd-runner.signed（打进 HAP 必需）
+scripts/build.sh ohos --sign     # 再用 DevEco 的 binary-sign-tool 做代码签名 + 写 .permission 节 → ohpcd-runner.signed（打进 HAP 必需）
 scripts/build.sh linux-amd64     # 通用 Linux：平台默认 = workspace；装了 bubblewrap 且自评通过就是 strong 工位
 scripts/build.sh all             # ohos + linux-arm64 + linux-amd64
 ```
 
-- Go 1.27+；`GOROOT` / `GOPATH` / `GOCACHE` 走环境变量；版本号缺省为 `0.0.2`（`VERSION=x.y.z` 可覆盖），构建提交号与构建时间另行记在二进制里（`ohpcd-runner version` 分别列出）。
+- Go 1.27+；`GOROOT` / `GOPATH` / `GOCACHE` 走环境变量；版本号缺省为 `0.0.3`（`VERSION=x.y.z` 可覆盖），构建提交号与构建时间另行记在二进制里（`ohpcd-runner version` 分别列出）。
 - `-trimpath -ldflags "-s -w"`；产物旁有 `SHA256SUMS`、`VERSION`。
-- 自签是调试期做法；上架要换 AGC 的二进制证书签名。`.permission` 节内容在 [`scripts/ohos-perm.json`](../scripts/ohos-perm.json)：
+- 签名有两种模式（`scripts/sign-ohos.sh`）：缺省是自签，给可调试的开发构建用；正式包用证书签名——同时给出
+  `OHPCD_SIGN_CERTFILE`（证书链 `.cer`）、`OHPCD_SIGN_KEYSTORE`（密钥库 `.p12`）、`OHPCD_SIGN_KEYALIAS`（密钥别名）三个环境变量
+  （口令另经 `OHPCD_SIGN_KEYPWD`、`OHPCD_SIGN_KEYSTOREPWD`），用的是与应用包同一份签名材料；三个变量缺任何一个都报错退出，不退回自签。
+  签名后脚本会读回签名结果核对模式；`scripts/sign-ohos.sh --check <ELF>` 单独查看（输出 `self-sign`、`certificate` 或 `none`）。
+  用正式签名材料签出的安装包里，内嵌的 Runner 能不能在鸿蒙电脑上运行，还没有在真机上验证过。
+  `.permission` 节内容在 [`scripts/ohos-perm.json`](../scripts/ohos-perm.json)：
   **只能是宿主 HAP 已申请权限的子集，超出则整个 HAP 安装失败**。
 - 模块路径是 `github.com/OpenHarmonyPCDeveloper/ohpcd-runner`，`go.mod` 在仓库根目录。产物在 `dist/<目标>/`。
 

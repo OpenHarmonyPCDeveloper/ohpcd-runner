@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -22,13 +22,13 @@
 //   - ./<路径> 是本地复合动作（action.yml 的 runs.using: composite），它的 steps 逐步在这里执行，可以嵌套 uses；
 //   - <owner>/<repo>[/路径]@<ref> 是远端动作：宿主侧下载到 .ohpcd-ci/_actions/，composite 同上，JS 动作用宿主上的 node 跑。
 //
-// 仍然不执行的写法——不猜、不近似：Docker 动作（uses: docker://…、action.yml 的 runs.using: docker）、本地的 JS 动作、
+// 不执行的写法——不猜、不近似：Docker 动作（uses: docker://…、action.yml 的 runs.using: docker）、本地的 JS 动作、
 // shell: cmd。预检时看得出来的（写死的 docker://、shell: cmd）整个作业一步都不跑：结论 failure，结果文件的 error 以
 // "unsupported: " 开头并指出位置。
 // 预检时看不出来的（with / uses 的值是表达式、远端动作的 action.yml）在用到它的那一步如实失败，不影响别的步骤。
 //
-// 作业容器与服务容器（jobs.<作业>.container / services，ciactions_container.go）同样是本阶段不执行的写法：作业用得上
-// 容器而工位上没有容器运行时（或这一版还不能在容器里执行）的，在 Set up job 这一步失败，结果文件的 error 同样以
+// 作业容器与服务容器（jobs.<作业>.container / services，ciactions_container.go）同样是不执行的写法：作业用得上
+// 容器而工位上没有容器运行时（或还不能在容器里执行）的，在 Set up job 这一步失败，结果文件的 error 同样以
 // "unsupported: " 开头。
 //
 // 作业环境（jobs.<作业>.environment，ciactions_environment.go）是执行的：保护规则与环境密钥在控制面，Runner 只把环境名
@@ -534,7 +534,7 @@ func parseStepFields(m map[string]any, at, where string, number int, fileTag str
 // inputs.<input_id> 以字母或 _ 开头，只能含字母数字、-、_）。
 var actionInputNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
 
-// parseActionsJob：载荷 → 作业。形状不对（控制面的 bug）返回任务级失败；内容里本阶段不执行的写法由 preflightProblem 判。
+// parseActionsJob：载荷 → 作业。形状不对（控制面的 bug）返回任务级失败；内容里不执行的写法由 preflightProblem 判。
 func parseActionsJob(payload map[string]any) (*actionsJob, error) {
 	if typ, _ := payload["type"].(string); typ != actionsType {
 		return nil, Fail(fmt.Sprintf("ci.actions 执行器收到 %v 任务", payload["type"]))
@@ -646,8 +646,8 @@ func parseActionsJob(payload map[string]any) (*actionsJob, error) {
 		calledID: strings.TrimSpace(calledID)}, nil
 }
 
-// preflightProblem：作业内容里本阶段不执行 / 不合法的写法——有就一步不跑。
-// 返回结果文件里的 error（"unsupported: " 之后是本阶段不执行的写法；其余是写错的），没有问题返回空串。
+// preflightProblem：作业内容里不执行 / 不合法的写法——有就一步不跑。
+// 返回结果文件里的 error（"unsupported: " 之后是不执行的写法；其余是写错的），没有问题返回空串。
 // 表达式在这里按位置静态校验（语法、函数、这个位置能看到的上下文根、这个位置能不能用状态函数与 hashFiles）；求值之后
 // 才知道的问题（求出来的 working-directory 越界、shell 是 cmd……）不在这里拦，算那一步的失败。
 func preflightProblem(job *actionsJob) string {
@@ -679,7 +679,7 @@ func preflightProblem(job *actionsJob) string {
 		case hasExpr(shell):
 			add(at, check.template(shell))
 		case strings.EqualFold(strings.TrimSpace(shell), "cmd"):
-			unsupported = append(unsupported, at+"（cmd shell 本阶段不支持）")
+			unsupported = append(unsupported, at+"（执行器不支持 cmd shell）")
 		default:
 			if _, ok := shellTemplateFor(shell, false); !ok {
 				invalid = append(invalid, fmt.Sprintf("%s：自定义 shell 必须包含 {0}（脚本路径的位置）：%s", at, shell))
@@ -1007,9 +1007,8 @@ const actionsPathMaxEntries = 1000
 // pathList 是 GITHUB_PATH 累积的目录。规则同 actions/runner 的 PrependPath：同一个目录只算一次（Windows 上不分大小写）、
 // 以最后一次为准，拼 PATH 时最后收下的排在最前。
 //
-// 每一条都是常数代价：旧的那一次只是作废（位置上留空串），不挪动别的条目，也不逐个比较——早先的做法是每收一条都把已收下的
-// 从头比一遍，一份 1 MiB 的 GITHUB_PATH 就要让 Runner 花上几分钟。作废的位置攒得比在用的还多时才整理一次（compact）。
-// 整个作业至多 actionsPathMaxEntries 条（在用的算，作废的不算）。
+// 每一条都是常数代价：旧的那一次只是作废（位置上留空串），不挪动别的条目，也不逐个比较。作废的位置攒得比在用的还多时才
+// 整理一次（compact）。整个作业至多 actionsPathMaxEntries 条（在用的算，作废的不算）。
 type pathList struct {
 	dirs  []string       // 按收下的先后；作废的位置是空串
 	index map[string]int // 目录（不分大小写时按小写记）→ 在 dirs 里的位置
@@ -1673,7 +1672,7 @@ func (e *CIActions) runStep(c *Context, r *actionsRun, st *actionsStep, stepEnv 
 	}
 	shellResolved(shell)
 	if strings.EqualFold(strings.TrimSpace(shell), "cmd") {
-		return notStarted("cmd shell 本阶段不支持")
+		return notStarted("执行器不支持 cmd shell")
 	}
 	tpl, ok := shellTemplateFor(shell, e.windows)
 	if !ok {
@@ -1743,7 +1742,7 @@ func (e *CIActions) runStep(c *Context, r *actionsRun, st *actionsStep, stepEnv 
 	if envSize(env) > actionsFileLimit {
 		return notStarted(fmt.Sprintf("环境变量合计超过 %d KiB，进程起不来", actionsFileLimit/1024))
 	}
-	// 三路事情各管各的：两路输出照旧各留尾巴；再交一份给作业日志（没有日志就不接，后端的行为与从前一字不差），中间过一遍工作流命令；
+	// 三路事情各管各的：两路输出照旧各留尾巴；再交一份给作业日志（没有日志就不接，后端的行为与不接时一字不差），中间过一遍工作流命令；
 	// 上下文是这一步的 stepCtx：控制面请求取消时它被取消，后端杀掉进程并交回 Aborted（没有取消通道时它就是 c.Ctx）
 	res, err := c.Backend.Run(r.stepContext(), c.Dir, isolation.RunSpec{Command: command, Cwd: cwd, Env: env, Timeout: limit, Output: r.outputSink(lg)})
 	if err != nil {

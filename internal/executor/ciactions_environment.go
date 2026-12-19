@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -16,7 +16,7 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/expr"
 )
 
-// jobEnvironment 是 payload.job.environment 现在认的部分：环境名与部署地址。
+// jobEnvironment 是 payload.job.environment 里认的部分：环境名与部署地址。
 type jobEnvironment struct {
 	name string // 环境名；可以含表达式（控制面一般已经求好了——它要按名字查保护规则）
 	url  string // 部署地址的原文，可以含 ${{ }}；空 = 没写

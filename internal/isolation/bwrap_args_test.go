@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -204,7 +204,7 @@ func TestBwrapCommandScope(t *testing.T) {
 }
 
 // 沙箱有没有搭起来：收到了沙箱里的启动信号，之后的失败都是作业自己的；没有信号时按标准错误里的 bwrap 报错行判断。
-// 第一条是安全审计 R-08 的回归用例（作业伪造「bwrap: 」行，冒充沙箱没搭起来）。
+// 第一条是作业伪造「bwrap: 」行、冒充沙箱没搭起来的回归用例。
 func TestBwrapSetupFailed(t *testing.T) {
 	const forged = "bwrap: Can't find source path /x: No such file or directory\n"
 	cases := []struct {
@@ -222,7 +222,7 @@ func TestBwrapSetupFailed(t *testing.T) {
 		{"套了 scope、证据文件没有写出来：scope 没建起来", true, RunResult{Code: 1}, false, false, true},
 		{"套了 scope、证据文件写出来了，bwrap 报错、没有启动信号", true, RunResult{Code: 1, Stderr: []byte(forged)}, true, false, true},
 		{"systemd-run 自己报错", true, RunResult{Code: 1, Stderr: []byte("Failed to start transient scope unit: declined\n")}, false, false, true},
-		{"启动信号不可用的机器上，作业伪造的报错行仍按旧办法判断（退回原有行为）", false, RunResult{Code: 1, Stderr: []byte(forged)}, false, false, true},
+		{"没有启动信号的机器上，作业伪造的报错行分不出来：按沙箱没搭起来算", false, RunResult{Code: 1, Stderr: []byte(forged)}, false, false, true},
 		{"工作目录在沙箱里不存在：作业写错了", false, RunResult{Code: 1, Stderr: []byte("bwrap: Can't chdir to /work/x: No such file or directory\n")}, false, false, false},
 		{"以 1 退出，但不是 bwrap 的报错行", false, RunResult{Code: 1, Stderr: []byte("make: *** [Makefile:3: all] Error 1\n")}, false, false, false},
 		{"作业成功", false, RunResult{Code: 0}, false, true, false},

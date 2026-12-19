@@ -8,8 +8,9 @@ Only the most recent release of ohpcd-runner receives security fixes.
 
 ## Reporting a vulnerability
 
-Open an issue that asks the maintainers for a private channel and contains no
-other detail. You will get an address to send the report to.
+Report a security problem by email to **goblinrs@foxmail.com**, or through the
+private reporting form of this repository ("Security" tab, "Report a
+vulnerability").
 
 Please do not open a public issue for a security problem. Include a
 description, the affected version or commit, steps to reproduce, and the

@@ -2,6 +2,8 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
+[![CI](https://github.com/OpenHarmonyPCDeveloper/ohpcd-runner/actions/workflows/ci.yml/badge.svg)](https://github.com/OpenHarmonyPCDeveloper/ohpcd-runner/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/OpenHarmonyPCDeveloper/ohpcd-runner)](https://github.com/OpenHarmonyPCDeveloper/ohpcd-runner/releases) [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 OHPCD 持续集成服务的工位执行端。它经 HTTPS 连接控制面，认领任务，在工位声明的隔离级别内执行，再把结果、日志和产物交回。鸿蒙电脑是工位之一。它也可以向一个 GitHub 仓库登记成自托管 runner，不经过控制面，直接运行这个仓库的作业（实验性）。
 
 Runner 是一个静态链接的二进制程序，用 Go 写成，只用标准库。同一份代码既可以作为 Linux 服务运行，也可以打进鸿蒙应用包，或者用在边缘设备上。
@@ -21,10 +23,10 @@ Runner 是一个静态链接的二进制程序，用 Go 写成，只用标准库
 | 任务类型 | 内容 |
 |---|---|
 | `ci.job` | 带命令、文件下载与产物的步骤 |
-| `ci.actions` | GitHub Actions 作业：`uses` 步骤（内置 `actions/checkout`、复合动作、JavaScript 动作）、表达式、工作流命令、作业日志，以及取消后照常执行的 `always()` 步骤 |
+| `ci.actions` | GitHub Actions 作业：`uses` 步骤（内置 `actions/checkout`、复合动作、JavaScript 动作）、表达式、工作流命令、作业日志，以及取消之后仍然执行的 `always()` 步骤 |
 | 外部执行器 | 宿主应用挂进来的任务处理程序 |
 
-协议是 runner-protocol/1.3，[`protocol/PROTOCOL.md`](protocol/PROTOCOL.md) 是协议的参考文本，目前仍标为草案。[`protocol/expr-cases.json`](protocol/expr-cases.json) 是控制面与 Runner 必须得出相同结果的表达式语料。作业可以依赖什么，见[作业运行约定](docs/job-runtime.zh-CN.md)；目前还不支持的写法，见[已知限制](docs/known-limitations.zh-CN.md)。以 GitHub 为任务来源时，由同一个执行器运行这个仓库的工作流的作业。
+协议是 runner-protocol/1.3；次版本 1.4 给工位级心跳加了两个可选字段。[`protocol/PROTOCOL.md`](protocol/PROTOCOL.md) 是协议的参考文本，目前仍标为草案。[`protocol/expr-cases.json`](protocol/expr-cases.json) 是控制面与 Runner 必须得出相同结果的表达式语料。作业可以依赖什么，见[作业运行约定](docs/job-runtime.zh-CN.md)；目前还不支持的写法，见[已知限制](docs/known-limitations.zh-CN.md)。以 GitHub 为任务来源时，由同一个执行器运行这个仓库的工作流的作业。
 
 ## 构建
 
@@ -33,10 +35,10 @@ Runner 是一个静态链接的二进制程序，用 Go 写成，只用标准库
 ```bash
 scripts/build.sh linux-amd64     # 产物在 dist/linux-amd64/ohpcd-runner
 scripts/build.sh linux-arm64
-scripts/build.sh ohos --sign     # 打进鸿蒙应用包用；自签，供开发期使用
+scripts/build.sh ohos --sign     # 打进鸿蒙应用包用；产物目录里多一份签名后的二进制
 ```
 
-每个产物目录里有二进制、`VERSION` 文件和 `SHA256SUMS`。版本号用 `VERSION=x.y.z` 设置。提交号与构建时间记在二进制里，`ohpcd-runner version` 会列出。`make build` 就是上面的第一条命令。
+每个产物目录里有二进制、`VERSION` 文件和 `SHA256SUMS`。带 `--sign` 构建 `ohos` 目标时，目录里还有 `ohpcd-runner.signed`，即打进应用包的那份签名后的二进制。`scripts/sign-ohos.sh` 缺省自签；在环境变量里给出证书、密钥库与密钥别名时改用证书签名（见[开发指南](docs/development.zh-CN.md)）。版本号用 `VERSION=x.y.z` 设置。提交号与构建时间记在二进制里，`ohpcd-runner version` 会列出。`make build` 就是上面的第一条命令。
 
 ## 运行
 

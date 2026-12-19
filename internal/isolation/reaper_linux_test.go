@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -751,7 +751,7 @@ func TestSweepStaleHandlesLeftoverTaskDirectories(t *testing.T) {
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// 上一次运行也是这一版的 Runner（它建过作业目录，工作目录里有标记文件）：以 task- 开头的项，包括认不出内容的符号链接，都是它建的。
+	// 上一次运行的 Runner 也建过作业目录（工作目录里有标记文件）：以 task- 开头的项，包括认不出内容的符号链接，都是它建的。
 	// 没有标记文件时认不出的项不动，见 TestSweepStaleLeavesForeignTaskEntries
 	markWorkRoot(b.workRoot)
 	home := t.TempDir()
@@ -789,7 +789,8 @@ func TestSweepStaleHandlesLeftoverTaskDirectories(t *testing.T) {
 	if left := leftovers(stale); len(left) != 0 {
 		t.Errorf("上一次运行留下的任务目录里还有 %d 个进程：%v", len(left), left)
 	}
-	if again := fresh.SweepStale(); again != (SweepResult{}) {
+	// SweepResult 带切片（Failed），不能整体比较，逐项看
+	if again := fresh.SweepStale(); again.Directories != 0 || again.Processes != 0 || again.Skipped != 0 || len(again.Failed) != 0 {
 		t.Errorf("再清一遍应什么都不做，实际 %+v", again)
 	}
 }

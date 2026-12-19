@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -437,8 +437,10 @@ func (c *cli) assemble(needsURL bool) (*stack, error) {
 	log.Info("隔离后端已选定", "backend", backend.Kind(), "level", backend.Level(), "max_level", backend.MaxLevel())
 	backend.SetTaskHome(k.TaskHome)
 	// 只有工作目录后端在任务结束时清理残留进程（两层，见 isolation 的说明），也只有它需要 Runner 当子收割者，
-	// 只有主循环用得着。bwrap 后端有自己的内核边界、不做这一步：那边留下的孤儿照旧由 init 收养，与从前一样
+	// 只有主循环用得着。bwrap 后端有自己的内核边界、不做这一步：那边留下的孤儿照旧由 init 收养，与 Runner 不是子收割者时一样
 	// （Runner 一旦成了子收割者，收养到名下的进程退出了就得有人收尸，而 bwrap 后端没有这一步）。
+	// stale：启动清扫删了却仍然在的项（PROTOCOL §3.25），下面 run 子命令清扫时记下，交给 Runner。
+	var stale []isolation.SweepLeft
 	if c.fs.Name() == "run" {
 		if _, ok := backend.(*isolation.WorkspaceBackend); ok && runtime.GOOS == "linux" {
 			if err := isolation.BecomeSubreaper(); err != nil {
@@ -447,10 +449,15 @@ func (c *cli) assemble(needsURL bool) (*stack, error) {
 		}
 		// 上一次运行没有做完的任务（Runner 在任务进行中被结束时留下的任务目录、辅助目录和作业进程）启动时清一遍
 		// （见 isolation 的 reaper.go）。两个后端都清：重试的任务不会带着上一次留下的旧内容开始。
+		// 删了却仍然在的项交给 Runner：清掉之前工位处于「清理未完成」，不接新任务。
 		if sw, ok := backend.(interface{ SweepStale() isolation.SweepResult }); ok && runtime.GOOS == "linux" {
 			sr := sw.SweepStale()
+			stale = sr.Failed
 			if sr.Directories > 0 || sr.Processes > 0 {
 				log.Info("已清理上一次运行留下的任务", "directories", sr.Directories, "processes", sr.Processes)
+			}
+			if len(sr.Failed) > 0 {
+				log.Warn("上一次运行留下的任务目录有没能删掉的：清掉之前工位不接新任务，之后会隔一段时间再清一次", "entries", len(sr.Failed))
 			}
 			if sr.Skipped > 0 {
 				log.Warn("工作目录里有以 task- 开头、看不出是本 Runner 建的项，没有清理：确认不是本 Runner 的东西之后可以手动删除",
@@ -494,7 +501,7 @@ func (c *cli) assemble(needsURL bool) (*stack, error) {
 	var store secrets.Store = &secrets.FileStore{Path: filepath.Join(k.StateDir, "worker.json")}
 	ticket := func() (string, error) {
 		if k.TicketFile != "" {
-			b, err := os.ReadFile(k.TicketFile)
+			b, err := readTicketFile(k.TicketFile)
 			if err != nil {
 				if os.IsNotExist(err) {
 					return "", nil // 配了文件但还没放票据 = 没有票据
@@ -520,9 +527,10 @@ func (c *cli) assemble(needsURL bool) (*stack, error) {
 		Cfg: k, Store: store, Backend: backend,
 		Client: client, Executors: execs, Log: log, Drain: c.drain, Ticket: ticket,
 		AfterRegister: removeTicketAfterRegister(k, log),
+		Stale:         stale, // 启动清扫没删掉的项（只有 run 子命令清扫，见上）
 	}
 	// 状态输出（--events）走 stdout 的排队写入器。个别事件不带 --events 也要让宿主看到（Event.Always），
-	// 例如某个作业步骤没能装上系统调用过滤——宿主要能据此在界面上提示。
+	// 例如某个作业步骤没能装上系统调用过滤、清理未完成（进入、挪到一边、退出）——宿主要能据此在界面上提示。
 	edw := logx.NewDropWriter(os.Stdout, 256)
 	closers = append(closers, edw)
 	opt.OnEvent = func(e runner.Event) {
@@ -556,7 +564,7 @@ func removeTicketAfterRegister(k *config.Config, log *logx.Logger) func() {
 		}
 		err := os.Remove(k.TicketFile)
 		if err == nil || os.IsNotExist(err) {
-			// 票据不在盘上了：以前留过的「未能删除」记号一并去掉
+			// 票据不在盘上了：之前留下的「未能删除」记号一并去掉
 			_ = os.Remove(filepath.Join(k.StateDir, ticketNotRemovedFile))
 			return
 		}
@@ -565,6 +573,29 @@ func removeTicketAfterRegister(k *config.Config, log *logx.Logger) func() {
 			log.Warn("「票据文件未能删除」的记号写不进状态目录", "error", werr.Error())
 		}
 	}
+}
+
+// ticketFileMax 是登记票据文件的上限。票据只有几十个字节，更大的文件不是控制面签发的票据。
+const ticketFileMax = 4 << 10
+
+// readTicketFile 读登记票据文件（--ticket-file）。文件不存在时返回读状态时的错误（调用方按「还没有票据」处理）。
+// 只接受普通文件——不跟随符号链接，别的东西（目录、设备、管道、指向别处的链接）一律不读；不超过 ticketFileMax 字节；
+// 类 Unix 上权限里不能有组与其他用户的位（票据用一次就作废，但别的用户先读到它，就能抢在前面登记成这个工位）。
+// 不合规时返回的错误里只有路径与原因，不含文件内容。
+func readTicketFile(path string) ([]byte, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case !st.Mode().IsRegular():
+		return nil, fmt.Errorf("登记票据文件不是普通文件：%s", path)
+	case st.Size() > ticketFileMax:
+		return nil, fmt.Errorf("登记票据文件太大（%d 字节，上限 %d 字节）：%s", st.Size(), ticketFileMax, path)
+	case runtime.GOOS != "windows" && st.Mode().Perm()&0o177 != 0:
+		return nil, fmt.Errorf("登记票据文件的权限太宽（%04o；只让本用户读写，例如 chmod 600）：%s", st.Mode().Perm(), path)
+	}
+	return os.ReadFile(path)
 }
 
 /* ───────── 票据文件未能删除的记号 ───────── */
@@ -785,6 +816,16 @@ type controlProbe struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// selfCheckOS 是自检输出里的操作系统名（JSON 的 os，文字输出的第一行也读它）：鸿蒙构建报 HarmonyOS——工位应用的界面
+// 读这份输出，鸿蒙就是鸿蒙，不借用 Linux 的名字；其余构建照实报 GOOS。它与 github register 的缺省标签无关
+// （那边只有 GitHub 认识的三种写法，见 defaultOSLabel）。
+func selfCheckOS() string {
+	if version.HarmonyOSBuild {
+		return "HarmonyOS"
+	}
+	return runtime.GOOS
+}
+
 func cmdSelfCheck(args []string, stdout, stderr io.Writer) int {
 	c, err := newCLI("self-check", args)
 	if err != nil {
@@ -801,7 +842,7 @@ func cmdSelfCheck(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 
 	out := selfCheck{
-		OK: true, Version: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Shell: isolation.Shell(),
+		OK: true, Version: version.Version, OS: selfCheckOS(), Arch: runtime.GOARCH, Shell: isolation.Shell(),
 		Backend: st.backend.Kind(), Level: st.backend.Level(), MaxLevel: st.backend.MaxLevel(),
 		Checks: map[string]string{},
 	}

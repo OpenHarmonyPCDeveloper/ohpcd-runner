@@ -20,12 +20,13 @@ internal/
   miniyaml/              YAML subset parser for action.yml (no dependencies, 1 MiB limit)
   executor/              ci.job / ci.actions / external executors; the uses steps of ci.actions (built-in actions/checkout, composite actions, JavaScript actions) and safe extraction of tar.gz
   task/                  Lifecycle of one task: heartbeat, start, execution, fetch, artifact, job log, cleanup, result / fail; stops at once when the lease is lost
+  transcript/            Real-time record: jobs/<task id>.ndjson in the state directory, with the step progress and the job output of each task, for the host application to display
   runner/                Main loop: concurrency slots, ticks, renewal, backoff before reconnecting, re-registration after 401, shutdown
   version/               Version / commit / build time
   testutil/fakecontrol/  Fake control plane for tests
 pkg/                     Packages for other modules to reuse (packages under internal/ can be used by this module only)
   expr/                  Parsing + evaluation of the Actions expression subset + `${{ }}` templates (pure functions)
-  protocol/              Types + client of runner-protocol (from 1.0, including the extensions up to 1.3) (envelope unwrapping, typed errors: 401 / 409 / 429 can be told apart; redirects are not followed, no automatic retry);
+  protocol/              Types + client of runner-protocol 1.0 to 1.4 (the version number sent at registration is still 1.3; envelope unwrapping, typed errors: 401 / 409 / 429 can be told apart; redirects are not followed, no automatic retry);
                          the Go implementation of the control plane implements the server side with the same types
   logx/                  Logging + secret redaction; writing never blocks
 ```
@@ -38,14 +39,14 @@ There is one rule for code in `executor/` and `task/` that reads and writes file
 
 ```bash
 scripts/build.sh                 # Same as ohos: GOOS=linux GOARCH=arm64 -tags ohos → dist/ohos/ohpcd-runner
-scripts/build.sh ohos --sign     # Then self-signs with the binary-sign-tool of DevEco and writes the .permission section → ohpcd-runner.signed (required to go into a HAP)
+scripts/build.sh ohos --sign     # Then signs it with the binary-sign-tool of DevEco (self-signed by default, certificate-signed when the signing variables below are set) and writes the .permission section → ohpcd-runner.signed (required to go into a HAP)
 scripts/build.sh linux-amd64     # Generic Linux: platform default = workspace; a strong worker when bubblewrap is installed and the self-check passes
 scripts/build.sh all             # ohos + linux-arm64 + linux-amd64
 ```
 
-- Go 1.27 or later. `GOROOT` / `GOPATH` / `GOCACHE` are taken from the environment. The version is `0.0.2` by default (`VERSION=x.y.z` overrides it). The commit and the build time are recorded in the binary separately (`ohpcd-runner version` lists them separately).
+- Go 1.27 or later. `GOROOT` / `GOPATH` / `GOCACHE` are taken from the environment. The version is `0.0.3` by default (`VERSION=x.y.z` overrides it). The commit and the build time are recorded in the binary separately (`ohpcd-runner version` lists them separately).
 - `-trimpath -ldflags "-s -w"`. `SHA256SUMS` and `VERSION` are written next to the binary.
-- Self-signing is for development. For release, it is replaced by the binary certificate signature of AGC. The content of the `.permission` section is in [`scripts/ohos-perm.json`](../scripts/ohos-perm.json): **it may only be a subset of the permissions the host HAP has applied for. If it goes beyond them, the installation of the whole HAP fails**.
+- Signing has two modes (`scripts/sign-ohos.sh`). By default the binary is self-signed; that serves debuggable development builds. A release package signs it with a certificate instead: set `OHPCD_SIGN_CERTFILE` (certificate chain, `.cer`), `OHPCD_SIGN_KEYSTORE` (key store, `.p12`) and `OHPCD_SIGN_KEYALIAS` (key alias), and `OHPCD_SIGN_KEYPWD` / `OHPCD_SIGN_KEYSTOREPWD` for the passwords. These are the signing materials of the application package itself; the passwords are passed to the tool through the environment only and are not logged. When one of the three variables is missing, the script stops with an error and does not fall back to a self-signature. After signing it reads the signature back and compares it with the requested mode; on its own, `scripts/sign-ohos.sh --check <ELF>` prints `self-sign`, `certificate` or `none`. Whether the embedded runner runs on a HarmonyOS PC inside a package signed this way has not been verified on a device yet. The content of the `.permission` section is in [`scripts/ohos-perm.json`](../scripts/ohos-perm.json): **it may only be a subset of the permissions the host HAP has applied for. If it goes beyond them, the installation of the whole HAP fails**.
 - The module path is `github.com/OpenHarmonyPCDeveloper/ohpcd-runner`, and `go.mod` is at the repository root. The outputs are in `dist/<target>/`.
 
 ## Tests

@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -11,8 +11,8 @@ import (
 )
 
 // 工作目录与任务子进程的主目录换成绝对路径：任务目录是作业步骤的当前目录，交给作业步骤的路径（步骤脚本就在
-// 任务目录里）必须是从根算起的。2026-12-14 在鸿蒙电脑上用相对的工作目录启动 GitHub 任务来源的 Runner，
-// 第一个 run 步骤找不到自己的脚本（退出码 127）。
+// 任务目录里）必须是从根算起的。用相对的工作目录启动 GitHub 任务来源的 Runner 时，第一个 run 步骤找不到
+// 自己的脚本（鸿蒙电脑上实测，退出码 127）。
 func TestWorkspaceBackendUsesAbsolutePaths(t *testing.T) {
 	t.Chdir(t.TempDir())
 	b, err := New("work", "", "auto", Workspace)

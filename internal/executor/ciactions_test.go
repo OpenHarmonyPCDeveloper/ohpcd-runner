@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -54,7 +54,7 @@ func actionsJSON(t *testing.T, v any) map[string]any {
 	return m
 }
 
-// actionsPayload 是控制面下发的 ci.actions 载荷（runs/workflow.py 的形状）：作业字段覆盖在 job 上。
+// actionsPayload 是控制面下发的 ci.actions 载荷（PROTOCOL §3.13 的形状）：作业字段覆盖在 job 上。
 func actionsPayload(steps []any, job map[string]any) map[string]any {
 	j := map[string]any{"id": "build", "name": "build", "steps": steps}
 	for k, v := range job {
@@ -250,7 +250,7 @@ func TestPreflightUnsupported(t *testing.T) {
 	// hashFiles 写在作业 env 里也是写错（它是 Runner 上求值的函数，只能用在步骤级的字段里）；算术是普通的语法错误。
 	for _, where := range []string{
 		"steps[1].uses（Docker 动作 docker://alpine:3.8 需要 Docker，这台工位不支持）",
-		"steps[2].shell（cmd shell 本阶段不支持）",
+		"steps[2].shell（执行器不支持 cmd shell）",
 		`steps[6].run（写错的数字："+"`,
 		`steps[7].if（写错的数字："+"`,
 		"steps[4].if（此处不可用的上下文：secrets）",
@@ -596,7 +596,7 @@ type actionsHarness struct {
 	stepServiceEnv   map[string]string
 	runtime          func(string) (string, bool) // 宿主上找容器运行时的办法；nil = 真去找（exec.LookPath）
 
-	cancelled <-chan struct{}      // 控制面请求取消的通道（Context.Cancelled）；nil = 没有取消通道，行为与从前一致
+	cancelled <-chan struct{}      // 控制面请求取消的通道（Context.Cancelled）；nil = 没有取消通道，作业不会被取消
 	onReport  func(map[string]any) // 每次进度上报之后调一下（测试挑时机：比如等某一步跑起来再关上取消通道）
 	observer  StepObserver         // 步骤观察者（Context.Steps）；nil = 没有
 	live      transcript.Sink      // 宿主通道（Context.Live）；nil = 没有
@@ -1519,7 +1519,7 @@ func TestActionsCancelWhileStepFinishes(t *testing.T) {
 	}
 }
 
-// 没有取消通道（Context.Cancelled 为 nil）：行为与从前完全一致——长步骤不会被杀，cancelled() 恒假，
+// 没有取消通道（Context.Cancelled 为 nil）：长步骤不会被杀，cancelled() 恒假，
 // 有步骤失败时作业结论是 failure（不是 cancelled）。
 func TestActionsWithoutCancelChannel(t *testing.T) {
 	skipWithoutBash(t)
@@ -1608,7 +1608,7 @@ func TestActionsWindowsPowerShellSemantics(t *testing.T) {
 	major := powershellMajor(t)
 	// 点载入的脚本里写 exit N（结尾那句 exit $LASTEXITCODE 也一样），进程以 1 退出，不是 N；PowerShell 7 与
 	// Windows PowerShell 5.1 都这样。GitHub 托管的 Windows 机器上，shell: pwsh 与 shell: powershell 的步骤
-	// 报的退出码同样是 1（2026-12-17 实测，PowerShell 7.6 与 5.1），所以照原样记 1，不另做补丁。
+	// 报的退出码同样是 1（实测，PowerShell 7.6 与 5.1），所以照原样记 1，不另做补丁。
 	// 用 -File 启动脚本能透传退出码，但 GitHub 的 runner 用的是点载入，这里与它保持一致。
 	want := 1
 	gotCode := "<nil>"

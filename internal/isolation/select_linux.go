@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -76,7 +76,7 @@ func Select(opt SelectOptions) (Backend, Assessment, error) {
 						b.Level(), caps.Namespaces, caps.CgroupLimits, caps.NetworkIsolated))
 				}
 				// 启动信号收不到的机器上（见 bwrap_args.go 的 sandboxStartWrapper）：沙箱是否启动只能按标准错误判断，
-				// 作业自己打印的 bwrap 报错行仍会被当成沙箱启动失败（安全审计 R-08 的问题在这台机器上没有解决）
+				// 作业自己打印的 bwrap 报错行仍会被当成沙箱启动失败（这个隐患在这台机器上没有解决）
 				if !b.usesStartSignal() {
 					a.Notes = append(a.Notes, "这台机器上没有收到沙箱里的启动信号：沙箱是否启动按标准错误里 bwrap 的报错行判断，作业伪造的这类报错行仍会被当成沙箱启动失败")
 				}

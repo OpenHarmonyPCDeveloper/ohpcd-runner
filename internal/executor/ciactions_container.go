@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -7,9 +7,9 @@
 // GitHub Actions 里作业可以整个跑在容器里（jobs.<作业>.container），也可以带几个服务容器（jobs.<作业>.services）；
 // 两条规则都与这里有关：必须是 Linux Runner，自托管 Runner 必须是装有 Docker 的 Linux 机器。
 //
-// 这一版 Runner 还不能在容器里执行作业，但容器声明不能当作没看见——那样作业会被直接派到工位上跑，
+// Runner 还不能在容器里执行作业，但容器声明不能当作没看见——那样作业会被直接派到工位上跑，
 // 没有 Docker 的工位上也照样出结果，和 GitHub 上的行为对不上。所以：认出这两个键，作业用得上容器运行时而
-// 这台工位没有（或者这一版执行不了）的，在 Set up job 这一步明确失败（结论 failure，步骤一个不跑，同预检）。
+// 这台工位没有（或者还执行不了）的，在 Set up job 这一步明确失败（结论 failure，步骤一个不跑，同预检）。
 // 镜像名不进错误文案——它可以是由密钥求出来的。
 package executor
 
@@ -22,14 +22,14 @@ import (
 // containerRuntimes：宿主上按这个顺序找容器运行时。GitHub Actions 只认 Docker；podman 留给以后真要做容器执行的时候。
 var containerRuntimes = []string{"docker", "podman"}
 
-// jobContainer 是 payload.job.container 或 payload.job.services.<名字> 现在认的部分：只有 image。
+// jobContainer 是 payload.job.container 或 payload.job.services.<名字> 里认的部分：只有 image。
 // 服务的 image 可以是空字符串——这个服务不启动（GitHub 用它写条件服务）；作业容器的 image 必须有（预检里判）。
 type jobContainer struct {
 	image string
 }
 
 // parseJobContainer：没写 / null → nil；镜像名字符串或带 image 的对象 → 取 image；其余形状是控制面的 bug，任务级失败。
-// 对象里的其余键（credentials、env、ports、volumes、options）这一版不读。
+// 对象里的其余键（credentials、env、ports、volumes、options）不读。
 func parseJobContainer(v any, at string) (*jobContainer, error) {
 	switch c := v.(type) {
 	case nil:
@@ -110,7 +110,7 @@ func (job *actionsJob) containerDeclarations() string {
 }
 
 // containerRuntimeProblem：作业用得上容器运行时而这台工位执行不了时，返回结果文件里的 error（"unsupported: " 开头，
-// 同预检里本阶段不执行的写法）；用不上，返回空串。look 在宿主上找可执行文件（不是任务子进程的 PATH）。
+// 同预检里不执行的写法）；用不上，返回空串。look 在宿主上找可执行文件（不是任务子进程的 PATH）。
 func containerRuntimeProblem(job *actionsJob, look func(string) (string, bool)) string {
 	if !job.needsContainerRuntime() {
 		return ""
@@ -127,7 +127,7 @@ func containerRuntimeProblem(job *actionsJob, look func(string) (string, bool)) 
 			strings.Join(containerRuntimes, " 或 ")+"；GitHub Actions 的规则相同：自托管 Runner 必须是装有 Docker 的 Linux 机器）", actionsMaxError)
 	}
 	return clipRunes("unsupported: "+job.containerDeclarations()+"（这台工位上有 "+found+
-		"，但这一版 Runner 还不能在容器里执行作业）", actionsMaxError)
+		"，但执行器还不能在容器里执行作业）", actionsMaxError)
 }
 
 // runtimeLookup：宿主侧找容器运行时的办法；findRuntime 为空时用 exec.LookPath（同 git、node 这些宿主侧工具）。

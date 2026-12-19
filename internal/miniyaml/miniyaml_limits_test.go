@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -39,8 +39,8 @@ func depthOf(n *Node) int {
 	return d
 }
 
-// 流式集合（[] {}）的嵌套层数与块式写法一样受 maxDepth 的限制：审计用例的规模是 192、100000、400000 层
-// （修复前都能解析，递归的深度只受文件大小限制）。这里只给宽松的时间上限，慢机器上也不该误报。
+// 流式集合（[] {}）的嵌套层数与块式写法一样受 maxDepth 的限制：测试的规模是 192、100000、400000 层
+// （没有这道上限的话都能解析，递归的深度只受文件大小限制）。这里只给宽松的时间上限，慢机器上也不该误报。
 func TestParseFlowNestingIsBounded(t *testing.T) {
 	// 没到上限的照常解析，层数与块式写法算法相同：根上的集合是第 0 层，键下面的值多一层
 	if got := depthOf(child(t, mustParse(t, "a: "+nestedFlow(maxDepth)+"\n"), "a")); got != maxDepth {
@@ -71,7 +71,7 @@ func TestParseFlowNestingIsBounded(t *testing.T) {
 	mustParse(t, blockItems(maxDepth-1, nestedFlow(1))) // 块式 maxDepth-1 层，再套流式 1 层：正好是上限
 	mustFail(t, blockItems(maxDepth-1, nestedFlow(2)), "嵌套超过 64 层")
 
-	// 审计用例的规模
+	// 测试的规模
 	for _, depth := range []int{3 * maxDepth, 100000, 400000} {
 		start := time.Now()
 		mustFail(t, "a: "+nestedFlow(depth)+"\n", "嵌套超过 64 层")
@@ -79,7 +79,7 @@ func TestParseFlowNestingIsBounded(t *testing.T) {
 			t.Errorf("%d 层的流式写法应该一到上限就停，用了 %s", depth, d)
 		}
 	}
-	// 块式写法同样的层数同样被挡住（与修复前一致）：根上的映射是第 0 层，键下面 64 层
+	// 块式写法同样的层数同样被挡住：根上的映射是第 0 层，键下面 64 层
 	var block strings.Builder
 	block.WriteString("a:\n")
 	for i := 1; i <= maxDepth; i++ {
@@ -92,8 +92,8 @@ func TestParseFlowNestingIsBounded(t *testing.T) {
 	mustFail(t, block.String(), "嵌套超过 64 层")
 }
 
-// 键很多的大映射：重复键的检查、Get 不再逐个比对（审计用例的规模是 10000 / 20000 / 40000 个键，
-// 修复前 40000 个键要 5 秒多）。键少的映射不建索引，结果相同。这里只给宽松的时间上限。
+// 键很多的大映射：重复键的检查、Get 不逐个比对（测试用到 40000 个键）。键少的映射不建索引，结果相同。
+// 这里只给宽松的时间上限。
 func TestParseManyKeys(t *testing.T) {
 	for _, n := range []int{keyIndexFrom - 1, keyIndexFrom, 40000} {
 		var flow, block strings.Builder
@@ -144,7 +144,7 @@ func TestParseManyKeys(t *testing.T) {
 		mustFail(t, strings.TrimSuffix(flow.String(), "}\n")+", k000000: 1}\n", "键重复了：k000000")
 		mustFail(t, block.String()+"k000000: 1\n", "键重复了：k000000")
 	}
-	// 键的顺序、取值与从前一样
+	// 小映射不建索引：键的顺序、取值照常
 	small := mustParse(t, "a: {x: 1, y: [2, 3], 'z w': {q: 4}}\n")
 	wantValue(t, small, map[string]any{"a": map[string]any{"x": json.Number("1"), "y": []any{json.Number("2"), json.Number("3")},
 		"z w": map[string]any{"q": json.Number("4")}}}, "小映射")

@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -104,7 +104,7 @@ func TestHandedBackChannel(t *testing.T) {
 
 func TestExternalHasFullTokenAccess(t *testing.T) {
 	if _, ok := interface{}(NewExternal("x.ext", "true", 0)).(FullTokenAccess); !ok {
-		t.Error("外部执行器应实现 FullTokenAccess：处理程序是工位应用自带的，回环令牌的权限与从前一样")
+		t.Error("外部执行器应实现 FullTokenAccess：处理程序由宿主应用自带，回环令牌的权限不受限")
 	}
 	if _, ok := interface{}(&CIJob{}).(FullTokenAccess); ok {
 		t.Error("ci.job 的步骤不该拿到完整令牌")

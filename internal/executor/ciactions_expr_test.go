@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version"
 )
 
 // exprGitHub 是一份带托管方键的 context.github；github.job 故意写成展示名，用例里验证 Runner 把它换成作业 id。
@@ -27,8 +28,12 @@ func exprGitHub() map[string]any {
 		"repository": "o/r", "run_id": "99", "job": "wrong-name"}
 }
 
-// runnerOSOf 是运行用例的这台机器上的 runner.os（Windows 上借 Git Bash 跑用例时是 Windows）
+// runnerOSOf 是这一份构建报给作业的 runner.os：鸿蒙构建（ohos 标记）是 HarmonyOS，其余按运行用例的这台机器定
+// （Windows 上借 Git Bash 跑用例时是 Windows）
 func runnerOSOf() string {
+	if version.HarmonyOSBuild {
+		return "HarmonyOS"
+	}
 	if runtime.GOOS == "windows" {
 		return "Windows"
 	}

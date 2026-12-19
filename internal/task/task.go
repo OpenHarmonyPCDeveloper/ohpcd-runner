@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -15,6 +15,10 @@
 // 交还工位（协议 1.1，PROTOCOL §3.17–3.19）：作业经回环任务接口向人提问、申请审批、交还工位之后，租约是工位自己
 // 交回去的——当前这一步跑完就停，不发 /result、/fail，只做本地清理；之后这个任务的心跳得到 409 属于正常情况，
 // 不按租约丢失处理。心跳带回 waiting_children / waiting_answer / ready_to_resume（PROTOCOL §3.22）同样处理。
+//
+// 清理（PROTOCOL §3.25）：任务目录没删掉时先快速重试几次；仍然删不掉的不拖住结果上报——任务的结论由
+// 作业结果决定，最后一次进度里如实写 cleaned=false 与原因（clean_error），目录交给 Runner（Deps.OnCleanupStuck）：
+// 工位从此处于「清理未完成」，隔一段时间再清，清干净之前不接新任务。
 package task
 
 import (
@@ -74,6 +78,11 @@ type Result struct {
 	// CredentialRejected：任务级凭据被控制面拒绝（401 或 409，协议 1.3）。任务已停止、本地状态已丢弃、没有上报，
 	// 也不再重试。这不是工位令牌失效：主循环不清除工位身份，也不重新登记
 	CredentialRejected bool
+	// Cleaned：工位上没有留下这个任务的目录——任务目录与辅助目录都已删掉（没有建过目录的任务也算）。
+	// false 时工位处于「清理未完成」：Runner 隔一段时间再清，清干净之前不接新任务，CleanError 是没能清掉的原因。
+	// 它不影响 Outcome：任务的结论由作业结果决定。
+	Cleaned    bool
+	CleanError string
 }
 
 // Deps 是跑任务需要的全部外部依赖。
@@ -99,7 +108,7 @@ type Deps struct {
 	// RunnerName 工位名（注册时的 hostname），交给执行器当 RUNNER_NAME
 	RunnerName string
 	// SlotsFree 返回工位此刻还空着的并发槽位数：任务级心跳据此上报工位还能不能接活。
-	// 以前任务级心跳一律报 available=false，并发上限大于 1 的工位只要有一个任务在跑，其余空槽就领不到任务。
+	// 报不出空槽数时，并发上限大于 1 的工位只要有一个任务在跑，其余空槽就领不到任务。
 	// nil = 不知道（只跑这一个任务的调用方），按不可用报
 	SlotsFree func() int
 	// ResumeRetryWait 是续做的准备里（取子任务的产物，协议 1.1）两次尝试之间的等待；<= 0 取缺省 1 秒，
@@ -118,6 +127,16 @@ type Deps struct {
 	// Live（可为空）：宿主通道（见 internal/transcript）。给出时任务开始时在 Live.Dir 下建这个任务的实时记录，
 	// 执行器交来的每一步开始、结束与输出写进记录，开始与结束另外经 Live.OnStep 交出去（Runner 写标准输出的事件）。
 	Live *LiveDeps
+	// 清理失败之后的快速重试（PROTOCOL §3.25）：CleanupRetryWait 是第一次重试之前等多久，之后逐次加倍；
+	// CleanupRetryBudget 是等待的总上限。<= 0 取缺省的 1 秒 / 8 秒（等 1、2、4 秒，再等就超了）。测试可以改小。
+	CleanupRetryWait   time.Duration
+	CleanupRetryBudget time.Duration
+	// OnCleanupStuck（可为空）：任务结束时快速重试之后仍然没把任务目录清干净。dir 是没清掉的任务目录（之后还可以对它调用
+	// isolation.Clean），problem 是原因。Runner 在这里记下它：工位进入「清理未完成」，隔一段时间再清，清干净之前不接新任务。
+	OnCleanupStuck func(dir *isolation.TaskDir, problem string)
+	// Accepting 返回工位此刻接不接新任务（处于「清理未完成」时不接）。任务级心跳上报的 available
+	// 除了要有空槽，还要看它——否则控制面会以为这个工位还能接活。nil = 接。
+	Accepting func() bool
 }
 
 // LiveDeps 是宿主通道需要的依赖（Deps.Live）。
@@ -136,8 +155,8 @@ var (
 	errLeaseLost    = errors.New("lease lost")
 	errUnauthorized = errors.New("worker token invalid")
 	// errHandedBack：任务已经交还控制面（协议 1.1），或者一次任务树请求正在途中、租约可能已经交还。
-	// 它不是租约丢失：让作业停下的正路是交给执行器的通道（Context.HandedBack），这个错误只是让还在用
-	// 旧通道的调用（进度、换明文、心跳）立刻返回，不再去碰控制面。
+	// 它不是租约丢失：让作业停下的正路是交给执行器的通道（Context.HandedBack），这个错误只是让不经执行器的调用
+	// （进度、换明文、心跳）立刻返回，不再去碰控制面。
 	errHandedBack = executor.ErrHandedBack
 )
 
@@ -219,7 +238,7 @@ type run struct {
 	resumeFile string
 	resumeKind string
 
-	// 直连取源码（协议次版本 1.2，见 sourcedirect.go）。src 记录这个任务的源码实际上是怎么取的，结果上报时带上；
+	// 直连取源码（PROTOCOL §3.23，见 sourcedirect.go）。src 记录这个任务的源码实际上是怎么取的，结果上报时带上；
 	// srcTimeout / srcMaxBytes 是直连一次的用时上限与归档大小上限（缺省值见 sourcedirect.go，测试可以改小）；
 	// gitRun / gitBin 是取源码用的 git（找不到 git = 本机没有可用的取源码工具），测试可以换成假的。
 	src         sourceRecord
@@ -243,6 +262,11 @@ type run struct {
 	finalizing atomic.Bool
 	// live 是这个任务的实时记录（宿主通道，见 internal/transcript）；没有建成或是没有这个通道时为空
 	live *transcript.Recorder
+
+	// 清理：快速重试之后任务目录仍然没删掉时 leftover 为真，cleanErr 是原因（都在任务协程里读写，
+	// 见 cleanup）。任务结束时 Run 据此填 Result.Cleaned / CleanError。
+	leftover atomic.Bool
+	cleanErr string
 }
 
 // Run 跑一个已认领的任务，直到它有结论。
@@ -262,6 +286,11 @@ func Run(deps *Deps, claim *protocol.ClaimResponse) (res *Result) {
 		}
 		r.closeTranscript(res)
 		cleanup()
+		if res != nil {
+			// 收尾的清理都做完了：工位上没有留下这个任务的目录就是清干净了（没有建过目录的任务也算）。
+			// 有的路径（租约丢失、令牌失效）的清理是由上面这一句 cleanup 做的，所以要放在它之后
+			res.Cleaned, res.CleanError = !r.leftover.Load(), r.cleanErr
+		}
 	}()
 	return r.execute()
 }
@@ -320,7 +349,7 @@ func newRun(deps *Deps, claim *protocol.ClaimResponse) (*run, func()) {
 	}
 	// 任务级凭据（协议 1.3）：认领应答带了就记下，令牌进日志脱敏表。它只留在内存里，任务结束时移除
 	r.useCredential(claim.TaskCredential)
-	// 直连取源码（协议次版本 1.2）：认领应答里的取源码地址可能带着只对本任务有效的限时凭据——进日志脱敏表，
+	// 直连取源码：认领应答里的取源码地址可能带着只对本任务有效的限时凭据——进日志脱敏表，
 	// 任务结束时注销（做法同授权令牌）
 	if claim.Source != nil {
 		r.src.keepSecret(deps.Log.Redactor(), claim.Source.URL)
@@ -479,8 +508,12 @@ func (r *run) heartbeatOnce() {
 	}
 }
 
-// workerAvailable：工位还有没有空槽。控制面会把它写进工位的 available 标志，认领时先看这个标志。
+// workerAvailable：工位还有没有空槽、接不接新任务。控制面会把它写进工位的 available 标志，认领时先看这个标志。
+// 工位处于「清理未完成」（Deps.Accepting）时不接新任务，即使有空槽也报不可用。
 func (r *run) workerAvailable() bool {
+	if r.deps.Accepting != nil && !r.deps.Accepting() {
+		return false
+	}
 	return r.deps.SlotsFree != nil && r.deps.SlotsFree() > 0
 }
 
@@ -488,7 +521,7 @@ func (r *run) workerAvailable() bool {
 // ci.actions 的作业关上取消通道：执行器终止正在跑的步骤，把 if: always() 这类收尾步骤跑完就结束，结果照常上报。
 // 收尾步骤不一定有终点——从这一刻起给一个宽限期（Deps.CancelGrace），到期任务还没结束就强制停止
 // （取消任务上下文，同租约丢失那样杀掉在跑的进程），之后按失败上报并带上 cancel_grace_exceeded。
-// 其它任务类型的执行器不认取消通道，维持从前的做法：立刻停。
+// 其它任务类型的执行器不认取消通道：立刻停。
 func (r *run) requestCancel() {
 	if !r.cancelAsked.CompareAndSwap(false, true) {
 		return
@@ -559,16 +592,80 @@ func (r *run) finalCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 20*time.Second)
 }
 
-// cleanup 清理一次性目录，返回是否清干净了。先关掉任务目录的根句柄：Windows 上握着目录的句柄时任务目录删不掉。
+// 清理失败之后的快速重试（PROTOCOL §3.25）：第一次没删掉时等一小会儿再删，等待从 cleanupRetryWait 起逐次
+// 加倍，累计不超过 cleanupRetryBudget。缺省 1 秒起、总共 8 秒——等 1、2、4 秒各再删一次，再等 8 秒就超了。结果上报因此
+// 最多晚几秒；第一次就删掉的任务（绝大多数）不多等。
+const (
+	defaultCleanupRetryWait   = time.Second
+	defaultCleanupRetryBudget = 8 * time.Second
+)
+
+// cleanupRetryWait / cleanupRetryBudget 是这一次任务用的重试参数（Deps 里没有给时取缺省值）。
+func (r *run) cleanupRetryWait() time.Duration {
+	if r.deps.CleanupRetryWait > 0 {
+		return r.deps.CleanupRetryWait
+	}
+	return defaultCleanupRetryWait
+}
+
+func (r *run) cleanupRetryBudget() time.Duration {
+	if r.deps.CleanupRetryBudget > 0 {
+		return r.deps.CleanupRetryBudget
+	}
+	return defaultCleanupRetryBudget
+}
+
+// cleanup 清理任务目录，返回是否清干净了。先关掉任务目录的根句柄：Windows 上握着目录的句柄时任务目录删不掉。
 // 之后 r.dir 置空，这个任务不再经它读写。
+//
+// 没删掉时先快速重试（见上面的常量）。等待可被任务上下文打断：租约丢失、工位关停时上下文已经取消，这时不等、不重试。
+//
+// 重试之后仍然删不掉：leftover 记为真，cleanErr 记下原因（哪些路径还在、系统报的错），结论与最后一次进度据此如实说明；
+// 再调用 Deps.OnCleanupStuck 把目录交给 Runner——工位从此处于「清理未完成」，隔一段时间再清，清干净之前不接新任务。
+// 任务的结论不因此改变。
 func (r *run) cleanup() bool {
 	if r.dir == nil {
 		return false
 	}
-	r.dir.CloseRoot()
-	cleaned := r.deps.Backend.Cleanup(r.dir)
+	dir := r.dir
+	dir.CloseRoot()
+	out := isolation.Clean(r.deps.Backend, dir)
+	wait, budget, spent, tries := r.cleanupRetryWait(), r.cleanupRetryBudget(), time.Duration(0), 1
+	for !out.Cleaned && spent+wait <= budget {
+		if tries == 1 {
+			r.log.Warn("task 清理任务目录失败，稍后重试", r.kv("error", out.Problem)...)
+		}
+		if sleepCtx(r.abort, wait) != nil {
+			break // 任务上下文已取消（租约丢失、工位关停）：不在这里等，交给 Runner 之后再清
+		}
+		spent, tries = spent+wait, tries+1
+		out = isolation.Clean(r.deps.Backend, dir)
+		wait *= 2
+	}
 	r.dir = nil
-	return cleaned
+	if out.Cleaned {
+		if tries > 1 {
+			r.log.Info("task 重试后任务目录已清理", r.kv("tries", tries)...)
+		}
+		return true
+	}
+	r.leftover.Store(true)
+	r.cleanErr = out.Problem
+	r.log.Warn("task 任务目录没能清干净：结果照常上报，目录留着稍后再清，清干净之前工位不接新任务",
+		r.kv("error", out.Problem, "tries", tries)...)
+	if r.deps.OnCleanupStuck != nil {
+		r.deps.OnCleanupStuck(dir, out.Problem)
+	}
+	return false
+}
+
+// cleanError 是写进收尾进度的 clean_error：没能清掉任务目录的原因。原因来自文件系统（路径与系统的
+// 错误文字），而任务目录里的名字是作业可以起的——先过一遍日志的脱敏，再截短。
+func (r *run) cleanError() string {
+	if r.cleanErr == "" {
+		return ""
+	}
+	return logx.Clip(r.log.Redactor().Scrub(r.cleanErr), 300)
 }
 
 // finishFailure：清理一次性目录 → 最后一次进度（带 cleaned）→ 上报失败。
@@ -577,8 +674,7 @@ func (r *run) finishFailure(message string, isInfra bool, detail map[string]any)
 	r.stopHeartbeats()
 	// 从这里起是收尾上报：之后还没有返回的心跳得到 409 属于正常收尾（见 heartbeatOnce）
 	r.finalizing.Store(true)
-	cleaned := false
-	cleaned = r.cleanup()
+	cleaned := r.cleanup()
 	if r.credRejected.Load() {
 		// 任务级凭据被控制面拒绝（协议 1.3）：本地状态已丢弃，不再向控制面发任何东西
 		return r.credentialRejectedResult()
@@ -588,8 +684,11 @@ func (r *run) finishFailure(message string, isInfra bool, detail map[string]any)
 	}
 	ctx, cancel := r.finalCtx()
 	defer cancel()
-	err := r.guard(r.scoped(r.deps.Client.Report(ctx, r.taskToken(), r.task.TaskID, r.lease.FencingToken,
-		mergeMaps(map[string]any{"phase": "failed", "cleaned": cleaned}, detail))))
+	final := map[string]any{"phase": "failed", "cleaned": cleaned}
+	if why := r.cleanError(); why != "" {
+		final["clean_error"] = why // 没能清掉任务目录的原因；清干净了、没有原因时不带
+	}
+	err := r.guard(r.scoped(r.deps.Client.Report(ctx, r.taskToken(), r.task.TaskID, r.lease.FencingToken, mergeMaps(final, detail))))
 	if err == nil {
 		err = r.guard(r.scoped(r.deps.Client.Fail(ctx, r.taskToken(), r.task.TaskID, r.lease.FencingToken,
 			protocol.FailBody{Error: logx.Clip(message, 500), IsInfraError: isInfra})))
@@ -739,7 +838,7 @@ func (r *run) execute() *Result {
 	}
 
 	// 回环任务接口：外部执行器经它上报进度 / 换明文 / 申请审批（ci.job 用不到，但开着无害）。
-	// 协议 1.1 起，认领应答带 task.protocol.task_api 的任务还可以经它委派 / 向人提问 / 申请审批 / 交还工位；
+	// 认领应答带 task.protocol.task_api 的任务还可以经它委派 / 向人提问 / 申请审批 / 交还工位（协议 1.1）；
 	// ci.job 的步骤为此拿到一枚受限令牌（见 taskAPIKinds）。
 	api, err := startTaskAPI()
 	if err != nil {
@@ -792,7 +891,7 @@ func (r *run) execute() *Result {
 	var resultRef *string
 	var artifactSize int64
 	if outcome.ArtifactPath != "" {
-		// 产物边读文件边发送，不整份读进内存（审计二 Q-02）
+		// 产物边读文件边发送，不整份读进内存
 		art, err := openArtifact(r.dir, outcome.ArtifactPath, r.deps.ArtifactMaxBytes)
 		if err != nil {
 			return r.executorError(err)
@@ -826,6 +925,9 @@ func (r *run) execute() *Result {
 		"phase": "done", "cleaned": cleaned, "artifact_bytes": artifactSize,
 		"isolation": mergeMaps(map[string]any{"backend": r.deps.Backend.Kind(), "level": r.deps.Backend.Level()}, toAny(evidence)),
 	}
+	if why := r.cleanError(); why != "" {
+		final["clean_error"] = why // 没能清掉任务目录的原因；清干净了、没有原因时不带
+	}
 	if jobLog != nil {
 		final["job_log"] = jobLog // 追加的字段：没有作业日志的任务不带
 	}
@@ -844,7 +946,7 @@ func (r *run) execute() *Result {
 		ResultSummary: summaryOf(outcome),
 		ResultRef:     resultRef,
 		Cost:          outcome.Cost,
-		// 源码实际上是怎么取的（协议次版本 1.2，PROTOCOL §3.23）：没有取过源码的任务不带
+		// 源码实际上是怎么取的（PROTOCOL §3.23）：没有取过源码的任务不带
 		Source: r.src.report(),
 	})
 	err = r.guard(r.scoped(err))
@@ -954,7 +1056,7 @@ func summaryOf(outcome *executor.Outcome) map[string]any {
 
 // contextFor 组装执行器拿到的全部通道。
 func (r *run) contextFor(ex executor.Executor) *executor.Context {
-	// 回环任务接口的令牌（协议 1.1）：外部执行器（实现 FullTokenAccess）拿到完整令牌，权限与从前一样；
+	// 回环任务接口的令牌（协议 1.1）：外部执行器（实现 FullTokenAccess）拿到完整令牌，权限不受限；
 	// 其它执行器只有在认领应答带 task.protocol.task_api 时才拿到接口地址，而且是一枚受限令牌
 	apiURL, apiToken, restricted := "", "", false
 	if _, full := ex.(executor.FullTokenAccess); full {
@@ -976,7 +1078,7 @@ func (r *run) contextFor(ex executor.Executor) *executor.Context {
 		Report: func(_ context.Context, progress map[string]any) error { return r.report(progress) },
 		Fetch:  r.fetch,
 		// 内置 actions/checkout 取源码包、远端 uses 动作下载动作包（PROTOCOL §3.15 / §3.13）：都在 host 侧做。
-		// 取源码先看认领应答有没有要求直连（协议次版本 1.2，PROTOCOL §3.23）：没有就走原来的做法，经控制面转发
+		// 取源码先看认领应答有没有要求直连（PROTOCOL §3.23）：没有要求直连就经控制面转发
 		Source:          executor.SourceFetcherFunc(r.fetchSource),
 		DownloadArchive: r.downloadArchive,
 		Secret:          func(_ context.Context, label string) (string, error) { return r.secret(label) },
@@ -995,7 +1097,7 @@ func (r *run) contextFor(ex executor.Executor) *executor.Context {
 	}
 	// 宿主通道：执行器交来的步骤与输出写进这个任务的实时记录，开始与结束另外交给 Runner；输出再过一遍日志的脱敏——
 	// 执行器已经打过码（ci.actions 与上传的作业日志同一套，ci.job 打码密钥值与接口令牌），这里把任务途中登记过的
-	// 令牌（授权、任务级凭据、取源码的限时凭据）也换掉。没有这个通道时不设，执行器的行为与从前一样
+	// 令牌（授权、任务级凭据、取源码的限时凭据）也换掉。没有这个通道时不设，执行器的行为不受影响
 	if r.deps.Live != nil {
 		var onStep func(transcript.StepEvent)
 		if r.deps.Live.OnStep != nil {

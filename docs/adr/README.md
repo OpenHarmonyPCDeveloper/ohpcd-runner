@@ -14,11 +14,10 @@
 | ADR-006 | 工位组：组是工位在库里的属性，认领时由控制面按组过滤 | 2026-12-08 |
 | ADR-007 | GitHub 任务来源：Runner 直接作为 GitHub 的自托管 runner 接入仓库 | 2026-12-13 |
 
-阅读时需要知道的三点：
+阅读提示：
 
-- 记录里的「技术方案」「PRD」「P1-SPEC」指开发时的内部规划文档，不随本仓发布。协议以 [`protocol/PROTOCOL.md`](../../protocol/PROTOCOL.md) 为准，另有英文版 [`protocol/PROTOCOL.en.md`](../../protocol/PROTOCOL.en.md)。
-- 记录里的「迁移 0xx」是控制面数据库的迁移编号；提到 Python 模块的地方，描述的是控制面当时的实现。
-- 记录是开发当时写下的，保留了那时的叫法。「ECS」「合流」「Phase」「P0」「P1-1」「AC-M0-x」「M1」「SEC-9.5」「白皮书」「总体评估报告」等，指的是控制面、里程碑与评审轮次，相关文档不随本仓发布。
+- 协议以 [`protocol/PROTOCOL.md`](../../protocol/PROTOCOL.md) 为准，另有英文版 [`protocol/PROTOCOL.en.md`](../../protocol/PROTOCOL.en.md)。
+- 记录写的是作出决定时的情况。与当前的实现不一致时，以 [`protocol/PROTOCOL.md`](../../protocol/PROTOCOL.md) 和源码为准。
 
 新的设计记录接着编号，放在本目录，文件名用「编号-短标题」。
 

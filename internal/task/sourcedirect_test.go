@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -43,7 +43,7 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
 )
 
-// 直连取源码（协议次版本 1.2，PROTOCOL §3.23）。全部不连外网：「托管平台」是一台本机的 https 测试服务器，
+// 直连取源码（PROTOCOL §3.23）。全部不连外网：「托管平台」是一台本机的 https 测试服务器，
 // 「控制面」是 fakecontrol。地址里带的凭据一律是明显的占位符（PLACEHOLDER-…），不是真实值。
 
 const (
@@ -321,8 +321,8 @@ func cleanReason(t *testing.T, d *directFixture, reason string) {
 	}
 }
 
-// 认领应答里没有要求直连（没有 source、mode 是 relay、或者写坏了）：照旧经控制面转发，内容与从前完全一样，
-// 只是结果里记下「经控制面转发」。不访问托管平台，也不去换下载地址。
+// 认领应答里没有要求直连（没有 source、mode 是 relay、或者写坏了）：经控制面转发，拿到的就是控制面给的源码包，
+// 结果里记下「经控制面转发」。不访问托管平台，也不去换下载地址。
 func TestSourceRelayWhenNotDirect(t *testing.T) {
 	d := newDirectFixture(t, func(d *directFixture, w http.ResponseWriter, r *http.Request) {
 		t.Errorf("没有要求直连时不应访问托管平台：%s", r.URL.Path)
@@ -593,7 +593,7 @@ func TestSourceDirectArchiveFallback(t *testing.T) {
 	}
 }
 
-// 平台回 404 / 410：提交不存在，或已无权访问——与现状（控制面回 404）一致，这一步判为失败，不退回控制面转发。
+// 平台回 404 / 410：提交不存在，或已无权访问——与控制面回 404 时一样，这一步判为失败，不退回控制面转发。
 func TestSourceDirectArchiveNotFoundIsStepFailure(t *testing.T) {
 	status := http.StatusNotFound
 	d := newDirectFixture(t, func(d *directFixture, w http.ResponseWriter, r *http.Request) {
@@ -1137,7 +1137,7 @@ func (p *sourceProbe) Run(c *executor.Context) (*executor.Outcome, error) {
 	return &executor.Outcome{Result: map[string]any{"fetched": p.fetch}}, nil
 }
 
-// 跑完一个任务，/result 的请求体里带着 source 对象（协议次版本 1.2）；没取过源码的任务没有这个键。
+// 跑完一个任务，/result 的请求体里带着 source 对象（PROTOCOL §3.23）；没取过源码的任务没有这个键。
 // 直连失败退回后，上报的是「实际怎么取的」：经控制面转发、fallback = true、原因。
 func TestSourceReportedInResult(t *testing.T) {
 	var status int

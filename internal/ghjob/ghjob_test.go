@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -289,7 +289,7 @@ func skipWithoutBash(t *testing.T) {
 
 type messageOptions struct {
 	sha       string            // github.sha；空 = abc123
-	container bool              // 作业要求在容器里运行（这一版的执行器做不了）
+	container bool              // 作业要求在容器里运行（执行器做不了）
 	results   bool              // 作业消息里带结果服务的地址
 	outputs   map[string]string // 作业的输出（jobOutputs：作业结束后还能读到的输出变量）
 }
@@ -1002,7 +1002,7 @@ func TestSecretsStayOutOfLogs(t *testing.T) {
 }
 
 // 作业期间登记打码的值留到上报结果与「作业结束」的通知之后才注销：这两处的文字（上报出错的运行记录、通知里的原因）
-// 如果带着作业密钥，也要被打码。以前注销得早于上报，上报出错时的文字已经不打码。
+// 如果带着作业密钥，也要被打码。注销不早于上报：上报出错时的文字同样打码。
 func TestSecretsStayMaskedUntilResultIsReported(t *testing.T) {
 	fx := newFixture(t)
 	msg := fx.message(t, messageOptions{}, scriptStep("Print", "", "echo done"))

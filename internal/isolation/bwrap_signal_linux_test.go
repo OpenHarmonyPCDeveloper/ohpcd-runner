@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -46,7 +46,7 @@ func skipNoEnv(t *testing.T) {
 	}
 }
 
-// 作业伪造 bwrap 的报错行（安全审计 R-08）：沙箱搭好之后作业才开始运行，Runner 这时已经收到沙箱里的启动信号，
+// 作业伪造 bwrap 的报错行：沙箱搭好之后作业才开始运行，Runner 这时已经收到沙箱里的启动信号，
 // 所以标准错误里的「bwrap: 」行不算「沙箱没搭起来」，按作业失败带回退出码与输出；作业要运行的程序不存在同样是
 // 作业失败。这里用一个假的 bwrap 把判断固定下来，不依赖主机上装没装 bubblewrap。
 func TestBwrapForgedSetupLineIsJobFailure(t *testing.T) {
@@ -77,7 +77,7 @@ func TestBwrapForgedSetupLineIsJobFailure(t *testing.T) {
 		t.Fatalf("正常作业应不受影响：%+v %v", r, err)
 	}
 
-	// 这台机器上启动信号不可用时（自评没有确认）退回原有的判断：没有信号，这几行仍按 bwrap 自己的报错处理
+	// 这台机器上启动信号不可用时（自评没有确认）改按标准错误判断：没有信号，这几行仍按 bwrap 自己的报错处理
 	b.startSignal = false
 	if r, err = run([]string{Shell(), "-c", forgedSetupLine}); err == nil || !strings.Contains(err.Error(), "沙箱启动失败") {
 		t.Errorf("不靠启动信号时应按标准错误判断沙箱没搭起来：%+v %v", r, err)

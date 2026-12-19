@@ -1,21 +1,23 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 // Package runner：工位主循环——注册 / 续租 / 认领 / 并发槽位 / 退避 / 关停。
 //
-// 节拍（2026-12-01 真机调出来的）：
+// 节拍（真机调出来的）：
 //   - 启动先报到一次（available=true），否则控制面要等一个心跳周期才知道工位活着；
 //   - 空闲心跳独立节拍：不管有没有空槽都按节拍发（满载时 available=false），工位活着这件事不只靠任务心跳；
 //   - 认领前先看令牌：进了续期窗口就先续，再拿新令牌去认领（PROTOCOL §3.12，不需要票据）；
 //   - 槽位空出来立刻报到并认领，不等轮询；
 //   - 工位令牌剩余有效期不足 renew_before_sec 时在心跳节拍上续期；
-//   - 退避 1s → 60s 带抖动；401 清身份后用票据重新注册，没票据就退出（退出码 5）让宿主补票据。
+//   - 退避 1s → 60s 带抖动；401 清身份后用票据重新注册，没票据就退出（退出码 5）让宿主补票据；
+//   - 工位级心跳带 runner_version 与 cleaning（PROTOCOL §3.25）；有任务目录没能清掉时工位处于
+//     「清理未完成」，不认领新任务，隔一段时间再清（见 cleanup.go）。
 //
-// 认领（2026-12-08 起）：一轮认领在独立的协程里跑，主循环只管收「下一次等多久」。开着长轮询时
+// 认领：一轮认领在独立的协程里跑，主循环只管收「下一次等多久」。开着长轮询时
 // 一次认领请求会在控制面挂到有任务为止（缺省最多 10 秒，PROTOCOL §3.2 的 wait_ms），这段时间里
 // 心跳节拍、令牌续期、槽位空出都由主循环照常处理。控制面不支持长轮询时应答里没有 claim_wait_ms，
-// 工位按 PollInterval 定时轮询，行为与从前一致。
+// 工位按 PollInterval 定时轮询，与不开长轮询时一样。
 package runner
 
 import (
@@ -75,7 +77,7 @@ var controlDownAfter = 30 * time.Second
 
 // Event 是工位的状态变化（宿主集成用：`ohpcd-runner run --events` 把它逐行打到 stdout）。
 type Event struct {
-	Event     string    `json:"event"` // registered | ready | token_renewed | task_started | step_started | step_finished | task_finished | auth_lost | seal_unavailable | identity_channel_closed | control_unreachable | control_reachable | github_unreachable | github_reachable | duplicate_task | stopped
+	Event     string    `json:"event"` // registered | ready | token_renewed | task_started | step_started | step_finished | task_finished | cleanup_pending | cleanup_set_aside | cleanup_finished | auth_lost | seal_unavailable | identity_channel_closed | control_unreachable | control_reachable | github_unreachable | github_reachable | duplicate_task | stopped
 	At        time.Time `json:"at"`
 	WorkerID  string    `json:"worker_id,omitempty"`
 	Hostname  string    `json:"hostname,omitempty"`
@@ -100,6 +102,16 @@ type Event struct {
 	Reason string `json:"reason,omitempty"`
 	// JobName：GitHub 任务来源（github run --events）的 task_started / task_finished 事件里，GitHub 上显示的作业名。
 	JobName string `json:"job_name,omitempty"`
+	// Cleaned / CleanError：task_finished 事件里的 cleaned（PROTOCOL §3.25）：工位上有没有留下这个任务的目录。
+	// false 时工位随之进入「清理未完成」（紧接着有 cleanup_pending 事件），CleanError 是没能清掉的原因；清干净了不带原因。
+	// 交还控制面、没有上报结果的任务同样有 cleaned。
+	Cleaned *bool `json:"cleaned,omitempty"`
+	// CleanError 也是 cleanup_pending、cleanup_set_aside 事件里的字段：这一项没能清掉的原因。
+	CleanError string `json:"clean_error,omitempty"`
+	// Path：cleanup_pending、cleanup_set_aside 事件里没清掉的目录（宿主侧的路径）。
+	Path string `json:"path,omitempty"`
+	// MovedTo：cleanup_set_aside 事件里那个目录被改名挪到一边之后的新路径（isolation.SetAside）。
+	MovedTo string `json:"moved_to,omitempty"`
 	// 下面是任务的信息（task_started 事件；来源没有给出的项不带）。Source 是任务来源（control_plane / github）；
 	// Repository、Workflow、RunID、RunNumber、RunAttempt、EventName、Ref、SHA 是这次运行的仓库、工作流、运行编号与次数、
 	// 触发事件、分支与提交；RunURL 是能打开这次运行的地址（目前只有 GitHub 任务来源给出）；StepsTotal 是步骤总数。
@@ -118,7 +130,8 @@ type Event struct {
 	// Step 是步骤的显示名，Conclusion（step_finished 才有）是这一步的结论（success / failure / cancelled / timed_out）。
 	StepIndex  *int  `json:"step_index,omitempty"`
 	DurationMS int64 `json:"duration_ms,omitempty"`
-	// Always：这一类事件不带 --events 也打到标准输出（见 cmd/ohpcd-runner 的 assemble）。
+	// Always：这一类事件不带 --events 也打到标准输出（见 cmd/ohpcd-runner 的 assemble）：宿主要据此在界面上提示的那些——
+	// 某个作业步骤没能装上系统调用过滤、身份通道关了、清理未完成（进入、挪到一边、退出）。
 	Always bool `json:"-"`
 }
 
@@ -140,6 +153,11 @@ type Options struct {
 	Drain time.Duration
 	// Stderr：需要重新登记工位的原因除了写日志，也写一行到这里（可为空：不写）。
 	Stderr io.Writer
+	// Stale：启动清扫（isolation.WorkspaceBackend.SweepStale）删了却仍然在的项（PROTOCOL §3.25）。
+	// Runner 就绪之后把它们记进「清理未完成」的名单：清掉之前不认领新任务，隔一段时间再清。可为空。
+	Stale []isolation.SweepLeft
+	// CleanupRetryEvery：处于「清理未完成」时，隔多久把没清掉的目录再清一次；<= 0 取缺省的 30 秒。测试可以改小。
+	CleanupRetryEvery time.Duration
 }
 
 // Status 是工位当前状态的快照（`ohpcd-runner status`）。
@@ -197,6 +215,11 @@ type Runner struct {
 	// reregMu 把「清除身份、重新登记」与两种续期串行化：authLost、续期检查、任务结束后的续期都受它保护，
 	// 续期不会和「清除身份、重新登记」同时进行；并发的 401 也只会有一个调用去重新登记。
 	reregMu sync.Mutex
+
+	// 清理未完成（见 cleanup.go）：leftovers 是没清掉的任务目录（mu 保护），名单不空时工位不认领新任务；
+	// cleaningSince 是进入这个状态的时刻，退出时事件里报它持续了多久。
+	leftovers     []*leftover
+	cleaningSince time.Time
 }
 
 // New 按 Options 组装 Runner。缺必要组件时返回配置错误，这时还没有登记，也没有开始认领；登记与主循环由 Run 启动。
@@ -236,7 +259,9 @@ func (r *Runner) Run(parent context.Context) error {
 		return fatal
 	}
 	r.emit(Event{Event: "ready"})
-	// 启动先报到
+	// 启动清扫没删掉的项：工位从现在起处于「清理未完成」，清掉之前不认领新任务
+	r.adoptStale(r.opt.Stale)
+	// 启动先报到（上一步留下的项在这一拍里就是 cleaning=true、available=false）
 	r.idleHeartbeat(ctx)
 	r.sweepTranscripts()
 
@@ -244,6 +269,9 @@ func (r *Runner) Run(parent context.Context) error {
 	defer poll.Stop()
 	hb := time.NewTicker(r.hbInterval())
 	defer hb.Stop()
+	// 处于「清理未完成」时，按这个节拍把没清掉的目录再清一次（名单是空的时这个节拍什么都不做）
+	recheck := time.NewTicker(r.cleanupEvery())
+	defer recheck.Stop()
 	// 一轮认领在独立协程里跑（长轮询时一次请求会挂到有任务为止）：round 非空 = 正在进行，
 	// 协程把「下一次等多久」送进这个通道；kicked = 认领进行中又有槽位空出，这一轮一结束就立刻再领。
 	var (
@@ -262,6 +290,17 @@ func (r *Runner) Run(parent context.Context) error {
 			// 满载时也要发（available=false）、也要续：工位活着、在跑的任务能回写，都靠这一拍
 			r.maybeRenew(ctx)
 			r.idleHeartbeat(ctx)
+		case <-recheck.C:
+			if r.retryLeftovers() {
+				// 没清掉的目录都清掉了：先报一次到（控制面认领前先看 available 标志，清理期间它一直是 false），
+				// 再立刻试着认领。在途的认领不打断，它回来马上补一轮
+				r.idleHeartbeat(ctx)
+				if round != nil {
+					kicked = true
+				} else {
+					resetTimer(poll, 0)
+				}
+			}
 		case <-r.kick:
 			if r.free() > 0 {
 				r.idleHeartbeat(ctx)
@@ -278,7 +317,8 @@ func (r *Runner) Run(parent context.Context) error {
 				// 身份通道断了：不再认领新任务，等手上的任务跑完并上报之后退出
 				return r.exitChannelClosed()
 			}
-			if round == nil && r.free() > 0 {
+			// 处于「清理未完成」时不认领：等没清掉的目录清掉（recheck 节拍），那时会立刻补一轮
+			if round == nil && r.free() > 0 && !r.cleaning() {
 				round, roundStop = r.startRound(ctx)
 			} else {
 				resetTimer(poll, r.cfg.PollInterval)
@@ -428,7 +468,7 @@ func (r *Runner) NeedsRegister() (bool, string) {
 		return true, "控制面地址与登记时不一致（身份记录里是 " + shownEndpoint(id.ControlEndpoint) + "，现在是 " + r.endpoint() +
 			"）：保存的工位身份不再使用，重新登记"
 	case id.Version != protocol.Version13:
-		// 协议 1.1 起的规则：这份登记信息是旧版本的 Runner 登记的，控制面还不知道本工位讲的新版本。重新注册（同一主机名
+		// 协议 1.1 的规则：这份登记信息是旧版本的 Runner 登记的，控制面还不知道本工位讲的新版本。重新注册（同一主机名
 		// 重复注册即更新，工位编号不变）。旧版本没有记下协议版本时按「未记录」说明
 		old := id.Version
 		if old == "" {
@@ -577,8 +617,8 @@ func (r *Runner) register(ctx context.Context) error {
 		Capabilities:      r.cfg.Capabilities,
 		MaxConcurrentTask: r.cfg.MaxConcurrent,
 		Version:           version.Version,
-		// protocol_version（协议 1.1 起的规则，规格第 2 节）：本二进制发 "1.3"（协议 1.3：按任务的短期凭据）；
-		// 不带按 1.0 理解。version 仍然是二进制版本
+		// protocol_version（PROTOCOL §3.1）：本二进制发 "1.3"（协议 1.3：按任务的短期凭据）；
+		// 不带按 1.0 理解。version 是二进制版本
 		ProtocolVersion: protocol.ProtocolVersion13,
 		IsolationLevel:  r.opt.Backend.Level(),
 		TaskTypes:       r.cfg.RegisteredTaskTypes(),
@@ -774,7 +814,13 @@ func (r *Runner) free() int { return cap(r.slots) - len(r.slots) }
 func (r *Runner) idleHeartbeat(ctx context.Context) {
 	used := len(r.slots)
 	tok := r.token()
-	_, err := r.opt.Client.Heartbeat(ctx, tok, protocol.HeartbeatBody{RunningTasks: used, Available: used < cap(r.slots)})
+	cleaning := r.cleaning()
+	// runner_version 与 cleaning 是两个可选字段（PROTOCOL §3.25）：控制面据前者更新工位的版本号；
+	// 后者如实说明工位是否处于「清理未完成」。处于这个状态时即使有空槽也报 available=false——工位暂不接新任务，
+	// 控制面认领前先看这个标志。两个字段只在工位级心跳（不带任务号）里发，见 protocol.HeartbeatBody
+	_, err := r.opt.Client.Heartbeat(ctx, tok, protocol.HeartbeatBody{
+		RunningTasks: used, Available: used < cap(r.slots) && !cleaning, RunnerVersion: version.Version, Cleaning: cleaning,
+	})
 	if err != nil {
 		r.handleErr(ctx, err, "heartbeat", tok)
 		return
@@ -846,7 +892,9 @@ func (r *Runner) claimRound(ctx context.Context) time.Duration {
 			return r.cfg.PollInterval
 		}
 		free := r.free()
-		if free == 0 {
+		if free == 0 || r.cleaning() {
+			// 没有空槽，或者工位处于「清理未完成」：不认领。认领请求发出之后工位才进入这个状态的，
+			// 领到的任务照常执行（它已经占着租约，不跑要等租约到期才回队列）
 			return r.cfg.PollInterval
 		}
 		tok := r.token()
@@ -941,6 +989,9 @@ func (r *Runner) startTask(claim *protocol.ClaimResponse) bool {
 			r.wg.Done()
 			r.kickOnce() // 槽位空出：立刻报到 + 认领
 		}()
+		// 任务结束时快速重试之后仍然没清掉的任务目录：task 包在 Run 返回之前把它交到这里，
+		// 等 task_finished 发出去之后再记进「清理未完成」的名单——事件流里先看到任务结束，再看到工位进入这个状态
+		var stuck *leftover
 		res := task.Run(&task.Deps{
 			Client: r.opt.Client, Token: r.token, Backend: r.opt.Backend, Executors: r.opt.Executors, Log: r.log,
 			HeartbeatInterval: taskHeartbeat(r.hbInterval(), claim.Lease.LeaseTTLSec, r.cfg.TaskHeartbeat), FetchMaxBytes: fetchHardCap, ArtifactMaxBytes: r.cfg.ArtifactMaxBytes,
@@ -950,10 +1001,24 @@ func (r *Runner) startTask(claim *protocol.ClaimResponse) bool {
 			// 宿主通道：这个任务的实时记录（状态目录的 jobs/ 下）与步骤事件（标准输出的 step_started / step_finished）
 			Live: &task.LiveDeps{Dir: transcript.Dir(r.cfg.StateDir), Source: transcript.SourceControlPlane,
 				OnStep: func(e transcript.StepEvent) { r.stepEvent(id, typ, e) }},
+			// 清理未完成：工位处于这个状态时任务级心跳也报 available=false；没清掉的目录交给 Runner
+			Accepting: func() bool { return !r.cleaning() },
+			OnCleanupStuck: func(dir *isolation.TaskDir, problem string) {
+				stuck = &leftover{taskID: id, path: dir.Host, problem: problem, dir: dir}
+			},
 		}, claim)
 		// 任务结束了：发出 task_finished 之前先注销 Runner 登记的那一份任务级凭据（宿主看到这个事件时，它已经不在脱敏表里）
 		r.forgetClaimCredential(claim)
-		r.emit(Event{Event: "task_finished", TaskID: res.TaskID, TaskType: typ, Outcome: string(res.Outcome), IsInfra: res.IsInfra, Error: res.Err, Conclusion: res.Conclusion})
+		finished := Event{Event: "task_finished", TaskID: res.TaskID, TaskType: typ, Outcome: string(res.Outcome), IsInfra: res.IsInfra, Error: res.Err, Conclusion: res.Conclusion}
+		if res.TaskID != "" {
+			// 认领应答不是一份可跑的任务时 Run 什么都没做，也就谈不上清没清干净：这时不带 cleaned。原因进事件前截短
+			// （路径名是作业可以起的），脱敏由 emit 做
+			finished.Cleaned, finished.CleanError = &res.Cleaned, logx.Clip(res.CleanError, 300)
+		}
+		r.emit(finished)
+		if stuck != nil {
+			r.noteLeftover(*stuck)
+		}
 		r.sweepTranscripts()
 		if res.RanSteps && !r.cfg.Once {
 			// 执行过作业步骤的任务结束了：把工位令牌换一枚新的（在另一个协程里做，不占着这个槽位）
@@ -1029,6 +1094,8 @@ func (r *Runner) emit(e Event) {
 // 与任务载荷（作业作者写的内容）：登记过的值不能经事件流出去。github run 子命令写事件之前也调用它。
 func ScrubEvent(red *logx.Redactor, e *Event) {
 	e.Error, e.Reason = red.Scrub(e.Error), red.Scrub(e.Reason)
+	e.CleanError, e.Path = red.Scrub(e.CleanError), red.Scrub(e.Path)
+	e.MovedTo = red.Scrub(e.MovedTo)
 	e.Step, e.JobName = red.Scrub(e.Step), red.Scrub(e.JobName)
 	e.Repository, e.Workflow = red.Scrub(e.Repository), red.Scrub(e.Workflow)
 	e.Ref, e.SHA = red.Scrub(e.Ref), red.Scrub(e.SHA)

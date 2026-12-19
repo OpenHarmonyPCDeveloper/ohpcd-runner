@@ -215,7 +215,7 @@ ohpcd-runner github run --state-dir /var/lib/ohpcd-runner-github
 
 The registration is saved as `github.json` in the state directory and is used until the runner is deleted on GitHub, so `github run` needs no token. After step 2 the runner is listed on the *Runners* page of the repository; after step 3 has started it shows as idle.
 
-A workflow selects this runner with its labels. Without `--labels` a runner has `self-hosted`, the system label of its platform (`Linux`, `macOS` or `Windows`) and its architecture label (`X64`, `ARM64` and so on). With `--labels harmonyos` a step of the workflow selects it like this:
+A workflow selects this runner with its labels. Without `--labels` a runner has `self-hosted`, the label of its platform (`HarmonyOS` for the build for HarmonyOS PCs, otherwise `Linux`, `macOS` or `Windows`; `--os-label` changes it) and its architecture label (`X64`, `ARM64` and so on). GitHub treats only `Linux`, `Windows` and `macOS` as system labels; `HarmonyOS` is registered as a custom label. With `--labels harmonyos` a step of the workflow selects it like this:
 
 ```yaml
 jobs:
@@ -284,21 +284,21 @@ What the self-check does not do: it sends no HTTP request (it does not check pat
 
 Start the binary as a child process. It is the same for a Linux service, a container and a desktop application:
 
-1. **Ticket**: issue a one-time ticket on the control plane side (see the documentation of the control plane for how to issue one) and put it into a file provided by the host (0600).
+1. **Ticket**: issue a one-time ticket on the control plane side (see the documentation of the control plane for how to issue one) and put it into a file provided by the host (a regular file with mode 0600 and at most 4 KiB; the Runner refuses to read anything else and asks for a new ticket, exit code `5`).
 2. **Start**: `ohpcd-runner run --url <control plane> --state-dir <dir> --work-root <dir>/work --ticket-file <dir>/ticket --log-file <dir>/logs/runner.log --events`. Give the environment from nothing (the Runner needs only `PATH`; pass none of the `OHPCD_RUNNER_*` variables through). The ticket and the token are not accepted as bare command-line arguments (`argv` is visible to everyone in `ps`). The scheme of `--url`: `http` is enough when the control plane is on the local host (`127.0.0.0/8`, `::1`, `localhost`); otherwise it must be `https`, and the Runner otherwise exits with a configuration error (exit code `4`) without connecting out. When a test environment in an isolated network really needs it, add `--allow-insecure-http` to allow it explicitly (a warning is logged at startup).
 3. **Supervision**: exit code `5` means that a ticket is needed (do not restart; replace the ticket file and start again). Restart any other exit with a backoff that starts at 5 s. On `SIGTERM` the Runner drains the running tasks first (they go back to the queue as infrastructure errors and do not count as attempts) and exits after at most `--drain` (30 s by default).
-4. **The token is renewed automatically; a ticket is needed only when the renewal chain ends**: the worker token is valid for 24 h. When less than `renew_before_sec` of the server (currently 6 hours) remains, the Runner renews it itself (event `token_renewed`), and no ticket is needed. A person is needed in three cases only: the token has expired (the worker was down for more than 24 h), it was revoked, or the renewal chain has ended (the upper bound is configured on the control plane, 30 days by default). The Runner then clears the identity: it registers again with the ticket file if there is one; if there is none, it exits with code `5`, and a new ticket is put in place before it is started again. A ticket put in place while the identity is valid is not consumed.
+4. **The token is renewed automatically; a ticket is needed only when the renewal chain ends**: the worker token is valid for 24 h. When less than `renew_before_sec` of the server (6 hours) remains, the Runner renews it itself (event `token_renewed`), and no ticket is needed. A person is needed in three cases only: the token has expired (the worker was down for more than 24 h), it was revoked, or the renewal chain has ended (the upper bound is configured on the control plane, 30 days by default). The Runner then clears the identity: it registers again with the ticket file if there is one; if there is none, it exits with code `5`, and a new ticket is put in place before it is started again. A ticket put in place while the identity is valid is not consumed.
 5. **A changed registration parameter needs a new registration**: when any of hostname / OS / protocol version / isolation level / task types / capabilities / concurrency changes, `status` reports `needs_register` with the reason. The control plane still holds the old registration, so the worker has to register again with a ticket (`register`, or `run` directly).
 
 What the host has to do: give the configuration through command-line flags or its own configuration (do not pass its own environment variables through to the Runner), watch the ticket file, restart with a backoff, and drain before exiting. The Runner deletes the ticket file once registration has succeeded.
 
 ## Packaging into a HarmonyOS application package
 
-On a HarmonyOS PC the Runner is an embedded executable of the application, started as a child process by the host application. Build and self-sign it with `scripts/build.sh ohos --sign`. The platform defaults of this build are `os=harmonyos`, capabilities `harmonyos,shell` and isolation level `degraded`. The host hands the ticket to the Runner through a file, and the worker token can be kept by the host application through the identity channel (`--identity-fd`).
+On a HarmonyOS PC the Runner is an embedded executable of the application, started as a child process by the host application. Build and sign it with `scripts/build.sh ohos --sign` (self-signed for debuggable development builds; signed with a certificate for release packages, see [development](development.md)). The platform defaults of this build are `os=harmonyos`, capabilities `harmonyos,shell` and isolation level `degraded`. The host hands the ticket to the Runner through a file, and the worker token can be kept by the host application through the identity channel (`--identity-fd`).
 
 To put the binary into an application module (API 24 and later):
 
-1. **Placement**: put the self-signed ELF at `libs/arm64-v8a/ohpcd-runner/ohpcd-runner` in the module.
+1. **Placement**: put the signed ELF at `libs/arm64-v8a/ohpcd-runner/ohpcd-runner` in the module.
 2. **Declaration**: `module.json5`
    ```json5
    "compressNativeLibs": false,
@@ -311,12 +311,12 @@ To put the binary into an application module (API 24 and later):
 3. **Packaging**: in the module-level `build-profile.json5`, at the **top level**, `buildOption.nativeLib.collectAllLibs: true`. (When it is written into `buildOptionSet`, the default build silently skips it: the .so files still go into the package, all bin files are lost, and the build still succeeds.)
 4. **Start**: after installation the binary is at `/data/storage/el1/bundle/libs/arm64/ohpcd-runner/ohpcd-runner` (the ABI is normalised, without `-v8a`; probing both candidate paths is the safest). It is started directly by the main process of the application. The bundle directory is read-only, so state, logs and task directories all go into the application sandbox.
 
-In the build script this step must be **idempotent, stop on failure, and assert after packaging**: rebuild only when the source fingerprint has changed (self-signing produces different bytes every time, and a rebuild means clearing the cache and repackaging everything); abort when embedding fails; after packaging, assert that the HAP contains the Runner ELF and that `module.json` declares it, and do not install the package unless both hold.
+In the build script this step must be **idempotent, stop on failure, and assert after packaging**: rebuild only when the source fingerprint has changed (signing produces different bytes every time, and a rebuild means clearing the cache and repackaging everything); abort when embedding fails; after packaging, assert that the HAP contains the Runner ELF and that `module.json` declares it, and do not install the package unless both hold.
 
 ## Day-to-day operation
 
 ```bash
-ohpcd-runner self-check                       # Isolation self-check; prints JSON (does not connect to the control plane)
+ohpcd-runner self-check                       # Isolation self-check; the last line is the conclusion. --json prints JSON, --url adds a probe of the control plane
 ohpcd-runner status                           # Identity and configuration (the token is not printed)
 journalctl _UID=<uid> _SYSTEMD_USER_UNIT=ohpcd-runner.service -f   # As root: the log of the worker user's service (a user unit has no system unit name, so -u does not match it)
 XDG_RUNTIME_DIR=/run/user/<uid> journalctl --user -u ohpcd-runner -f  # As ohpcdrunner

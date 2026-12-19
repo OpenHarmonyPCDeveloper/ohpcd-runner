@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -20,7 +20,7 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
 )
 
-// 控制面地址的协议规则（安全复查 R5-07）落到命令行上：
+// 控制面地址的协议规则落到命令行上：
 //   - 不在本机的控制面用明文 http：没放行是配置错误（退出码 4，见 TestRunRefusesPlainHTTPOffTheLoopback）；
 //   - 用 --allow-insecure-http 或 OHPCD_RUNNER_ALLOW_INSECURE_HTTP=1 放行：能启动，启动日志里有一条警告；
 //   - https、本机（回环地址）上的 http：照常启动，没有这条警告——放行开关对它们没有影响。
@@ -176,7 +176,7 @@ func TestSourceHostsFlag(t *testing.T) {
 	}
 }
 
-// 控制面地址里带着用户名与口令（安全审计 R-06）：按配置错误拒绝（退出码 4），报错里说清楚地址该怎么写；
+// 控制面地址里带着用户名与口令：按配置错误拒绝（退出码 4），报错里说清楚地址该怎么写；
 // 标准输出（文本与 JSON）和标准错误里都不出现地址里的口令。用例里的口令是占位值，不是真实口令。
 func TestControlURLWithUserInfoIsConfigError(t *testing.T) {
 	withoutRunnerEnv(t)
@@ -201,7 +201,7 @@ func TestControlURLWithUserInfoIsConfigError(t *testing.T) {
 	}
 }
 
-// 旧的身份文件里如果存着带口令的地址（配置校验拒绝这种写法之前的版本留下的），status 的文本输出与 --json 输出里
+// 身份文件里如果存着带口令的地址（更早的登记记录），status 的文本输出与 --json 输出里
 // 口令都打了码；没有用户信息的地址原样给出。
 func TestStatusRedactsControlAddress(t *testing.T) {
 	withoutRunnerEnv(t)

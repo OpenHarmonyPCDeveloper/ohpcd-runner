@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -232,9 +232,9 @@ func TestGithubRunStopsWhenAsked(t *testing.T) {
 }
 
 // 隔离级别：没有指定时只用工作目录后端，不去试 bwrap 后端——GitHub 的作业步骤要联网，bwrap 后端里没有网络；
-// 登记的级别是工作目录后端在这个平台上如实达到的级别（鸿蒙电脑上是 degraded）。以前没有指定时按 workspace 去选，
+// 登记的级别是工作目录后端在这个平台上如实达到的级别（鸿蒙电脑上是 degraded）。不按 workspace 去选：那样的话，
 // 在鸿蒙电脑上启动就报配置错误（退出码 4）。显式指定时（参数或环境变量）照 run 子命令的选法。
-// 环境变量设了却是空白（OHPCD_RUNNER_ISOLATION=）与没有设一样：以前会按 auto 选，装有 bwrap 的 Linux 上就去试 bwrap 后端。
+// 环境变量设了却是空白（OHPCD_RUNNER_ISOLATION=）与没有设一样：不当作指定了 auto，装有 bwrap 的 Linux 上也不去试 bwrap 后端。
 func TestGithubRunIsolationChoices(t *testing.T) {
 	t.Setenv("OHPCD_RUNNER_ISOLATION", "degraded")
 	os.Unsetenv("OHPCD_RUNNER_ISOLATION") // 测试结束时会恢复成测试开始前的状态

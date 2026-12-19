@@ -68,7 +68,7 @@ flowchart TD
 | `internal/netcheck` | 网络自检：根证书、域名解析、TCP 连接、TLS 握手。 | `pkg/protocol` |
 | `internal/miniyaml` | 解析 `action.yml` 用的 YAML 子集解析器。 | 仅标准库 |
 | `internal/version` | 版本号、提交号与构建时间。 | 仅标准库 |
-| `pkg/protocol` | runner-protocol 1.0 到 1.3 的类型与错误，以及 HTTP 客户端。 | 仅标准库 |
+| `pkg/protocol` | runner-protocol 1.0 到 1.4 的类型与错误，以及 HTTP 客户端。 | 仅标准库 |
 | `pkg/expr` | Actions 表达式子集与 `${{ }}` 模板的解析和求值。 | 仅标准库 |
 | `pkg/logx` | 结构化日志、密钥遮蔽、日志轮转与事件写出。 | 仅标准库 |
 
@@ -80,7 +80,7 @@ flowchart TD
 |---|---|
 | 登记 | 从 `--ticket-file` 指定的文件、环境变量或身份通道读取一次性票据。调用 `POST /v1/runners/register`，带上主机名、操作系统、能力、`max_concurrent_tasks`、协议版本、隔离级别和任务类型。保存返回的 `worker_id`、`tenant_id` 和 24 小时有效的 `worker_token`，然后删除票据文件。保存的登记信息在主机名、协议版本、隔离级别、任务类型、能力或并发上限上与现在不一致时，重新登记（`internal/runner/runner.go`）。 |
 | 轮询、认领与执行 | 调用 `POST /v1/runners/claim`。长轮询（long polling）让控制面最多等待 `--claim-wait-ms`（缺省 10 秒）；不用长轮询时，Runner 每隔 `--poll-ms` 轮询一次。认领应答里有任务、租约（lease，含 `fencing_token`、`lease_ttl_sec`）和凭据授权（grant）。Runner 立刻发送一次任务心跳，调用 `start`，运行由 `task.type` 选定的执行器（见第 4 节），并上报步骤进度。 |
-| 心跳与租约 | 不带任务编号的工位心跳按 `heartbeat_interval_sec` 发送（限制在 1 秒到 5 分钟之间）。任务心跳的间隔取三者中最短的一个：上述间隔、租约 TTL 的三分之一、配置的上限（缺省 10 秒）。任务心跳续租，并带回 `task_status`。 |
+| 心跳与租约 | 不带任务编号的工位心跳按 `heartbeat_interval_sec` 发送（限制在 1 秒到 5 分钟之间）。任务心跳的间隔取三者中最短的一个：上述间隔、租约 TTL 的三分之一、配置的上限（缺省 10 秒）。任务心跳续租，并带回 `task_status`。工位心跳还带上 Runner 的版本号与 `cleaning` 状态（协议 1.4，§3.25）。 |
 | 取消 | `task_status: cancel_requested` 会关闭这个任务的取消通道。`ci.actions` 作业停止正在运行的步骤，继续运行 `if` 仍为真的步骤，并上报结论 `cancelled`。宽限期（缺省 300 秒）先到期时，任务被停止并发送 `/fail`。其他任务类型立刻停止，并发送带 `is_infra_error: false` 的 `/fail`。 |
 | 上报结果 | 成功时：上传产物（`PUT .../artifact`），上传作业日志（`PUT .../logs`，尽力而为），然后 `POST .../result`。失败时：清理，发送最后一次进度上报，然后 `POST .../fail`。HTTP 409 会停止任务：本地状态被丢弃，不回写任何内容。 |
 | 任务范围的凭据 | 每一份凭据授权都经 `POST /v1/credentials/resolve` 换成明文，明文只进入步骤的环境变量。协议 1.3 下，认领应答可以带一枚用于任务级请求的 `task_credential`。它只存在于内存里，由任务心跳换新，任务结束时丢弃。结果被接受时，`scoped token` 被撤销（`protocol/PROTOCOL.md` §3.7）。 |
@@ -126,7 +126,7 @@ Runner 核对自己在本地能观察到的条件，并上报结果：主机实�
 | 环境变量与输出文件 | 步骤的环境变量包括隔离后端的基础环境、任务标识、作业的 `env` 和密钥。`HOME` 与 `TMPDIR` 排在最后，作业替换不了它们。每一步结束后，Runner 处理 `GITHUB_ENV`、`GITHUB_OUTPUT`、`GITHUB_PATH` 和 `GITHUB_STEP_SUMMARY`。 | `internal/isolation/workspace.go`、`internal/executor/ciactions_commands.go` |
 | 收集结果 | `ci.job`：`json` 或 `junit` 格式的测试报告、声明的产物、可选的结果 JSON。`ci.actions`：写有作业结论的结果文件（result file），缺省在 `.ohpcd-ci/job-result.json`。对 `ci.actions`，步骤失败不是任务失败：结果文件照常上传并上报，只有 Runner 自己跑不起这个作业时才发送 `/fail`（ADR-005）。 | `internal/executor/cijob.go`、`ciactions.go` |
 | 回传日志 | 步骤输出经过遮蔽后才进入 Runner 的日志。`ci.actions` 另写一份作业日志（job log），格式是 NDJSON，记录种类为 `header`、`step`、`out` 和 `end`。 | `pkg/logx`、`internal/executor/ciactions_log.go` |
-| 清理 | 隔离后端结束任务留下的进程，删除任务目录与辅助目录。清理的结果写进最后一次进度上报。 | `internal/isolation/reaper.go`、`internal/task/task.go` |
+| 清理 | 隔离后端结束任务留下的进程，删除任务目录与辅助目录。清理的结果写进最后一次进度上报。目录删不掉时，Runner 先补回里面的权限再删；删掉之前，或者再清 3 轮仍然删不掉而改名（新名字以 `leftover-` 开头）挪到一边之前，工位不接新任务。这一条以控制面为任务来源时成立；以 GitHub 为任务来源时目录只删一次。 | `internal/isolation/reaper.go`、`internal/task/task.go`、`internal/runner/cleanup.go` |
 
 `pkg/expr` 求值的是 `protocol/PROTOCOL.md` §3.13 定义的表达式子集：每个位置允许引用的上下文（`EvalOptions.AllowedRoots`）、状态函数 `always`、`cancelled`、`failure` 和 `success`，以及 `hashFiles()`。表达式引擎自己不读文件，`hashFiles()` 由执行器经 `EvalOptions.HashFiles` 提供。控制面实现同一份子集，`protocol/expr-cases.json` 是两边必须得出相同结果的表达式语料。
 
@@ -189,7 +189,7 @@ Runner 核对自己在本地能观察到的条件，并上报结果：主机实�
 | 租约丢失 | HTTP 409 置位 `leaseLost`。任务的上下文被取消，步骤被结束，本地状态被清理，不回写任何内容。 |
 | 超时 | `RunSpec.Timeout` 到期。`cmd.Cancel` 结束整个进程组，这一步记为超时。 |
 | 残留进程，`bwrap` 后端 | 每一步有自己的进程组，在可用时还有自己的 systemd scope。取消时进程组和 scope 一起被结束（`internal/isolation/bwrap.go`）。 |
-| 残留进程，`workspace` 后端 | 在 Linux 上，Runner 启动时把自己设为子收割者（sub-reaper）。任务结束时，它结束被过继到自己名下、又不是自己启动的孤儿进程，以及同一个系统用户里工作目录位于任务目录之下的进程。两遍清理都会重复进行，最多 12 遍。既离开了进程组、又把工作目录换到任务目录之外的后台进程找不到。在其他平台上不做清理（`internal/isolation/reaper.go`、`reaper_other.go`）。启动时，这个后端还会删除上一次运行没有做完的 `task-*` 目录（`SweepStale`）。 |
+| 残留进程，`workspace` 后端 | 在 Linux 上，Runner 启动时把自己设为子收割者（sub-reaper）。任务结束时，它结束被过继到自己名下、又不是自己启动的孤儿进程，以及同一个系统用户里工作目录位于任务目录之下的进程。两遍清理都会重复进行，最多 12 遍。既离开了进程组、又把工作目录换到任务目录之外的后台进程找不到。在其他平台上不做清理（`internal/isolation/reaper.go`、`reaper_other.go`）。启动时，这个后端还会删除上一次运行没有做完的 `task-*` 目录（`SweepStale`）；工作目录里有它自己的标记文件时，顺带删除之前被挪到一边的目录（`leftover-*`）。 |
 
 ## 7. 状态与文件
 
@@ -218,7 +218,7 @@ Runner 核对自己在本地能观察到的条件，并上报结果：主机实�
 ### 鸿蒙
 
 - 构建标签（build tag）`ohos` 选中 `internal/config/defaults_ohos.go`：缺省的操作系统是 `harmonyos`，能力是 `harmonyos` 和 `shell`，缺省隔离级别是 `degraded`，`PATH` 由鸿蒙的系统目录组成。
-- `scripts/build.sh ohos` 以 `GOOS=linux GOARCH=arm64 -tags ohos` 和 `CGO_ENABLED=0` 构建。带 `--sign` 时，它调用 `scripts/sign-ohos.sh`：用 DevEco Studio 的 `binary-sign-tool` 给二进制签名，并按 `scripts/ohos-perm.json`（其中列出 `ohos.permission.INTERNET`）写入权限节。脚本的注释说明：鸿蒙应用包里的可执行文件在 API 24 及以上要求带代码签名，自签供开发期使用，权限列表不能超出宿主应用包已申请的权限。
+- `scripts/build.sh ohos` 以 `GOOS=linux GOARCH=arm64 -tags ohos` 和 `CGO_ENABLED=0` 构建。带 `--sign` 时，它调用 `scripts/sign-ohos.sh`：用 DevEco Studio 的 `binary-sign-tool` 给二进制签名，并按 `scripts/ohos-perm.json`（其中列出 `ohos.permission.INTERNET`）写入权限节。脚本的注释说明：鸿蒙应用包里的可执行文件在 API 24 及以上要求带代码签名，开发期自签、正式包用证书签名，权限列表不能超出宿主应用包已申请的权限。
 - `scripts/build.sh` 还能构建 `linux-amd64`、`linux-arm64` 和 `all`。它把二进制、`VERSION` 和 `SHA256SUMS` 写到 `dist/<目标>/`。
 
 ### Windows
@@ -226,26 +226,28 @@ Runner 核对自己在本地能观察到的条件，并上报结果：主机实�
 - 需要 `/bin/sh` 的测试只在类 Unix 平台上运行（`internal/isolation/workspace_test.go`、`internal/executor/cijob_test.go`、`internal/task/task_test.go`）。`ci.job` 和外部执行器需要 `/bin/sh`（`internal/executor/cijob.go`、`external.go`）。`scripts/build.sh` 没有 Windows 目标。
 - 在 Windows 上，下列测试被跳过：创建符号链接需要特权的情况、目录的权限位不起作用的情况，以及任务目录挪不动的情况（`internal/executor/ciactions_archive_test.go`、`ciactions_expr_test.go`）。
 - 有一些需要 Windows PowerShell 的测试，针对 `ci.actions`（`internal/executor/ciactions_log_run_test.go`）。在 Windows 上，这个执行器缺省依次选用 `pwsh`、`powershell` 作为 shell（`internal/executor/ciactions.go`）。Windows 专有的源文件是 `internal/isolation` 里的 `proc_windows.go` 和 `internal/secrets` 里的 `perms_windows.go`。
+- Windows 没有进程组。步骤的进程启动之后立刻被放进一个作业对象（job object），它之后启动的进程都属于同一个作业对象（`internal/isolation/proc_windows.go`）。步骤超时或作业被取消时，整个作业对象被结束，所以经启动器启动的步骤会随启动器一起停下。步骤有意留在后台的进程在步骤结束之后继续运行，与类 Unix 平台上一样。
 
 ## 9. 协议版本
 
 | 版本 | 增加了什么 | 源码 |
 |---|---|---|
-| 1.0 | 注册、认领、开始、心跳、进度、产物、结果、失败、申请审批、换明文、取模型 key、续期（§3.1 到 §3.12）。后来加上并与 1.0 保持兼容的部分包括：注册时的 `task_types`、心跳里的 `task_status`、`ci.actions` 的载荷（§3.13）、作业日志（§3.14）和源码包（§3.15）。 | `pkg/protocol/protocol.go` |
+| 1.0 | 注册、认领、开始、心跳、进度、产物、结果、失败、申请审批、换明文、取模型 key、续期（§3.1 到 §3.12）。同一个源文件里还有并非每个工位都用到的部分：注册时的 `task_types`、心跳里的 `task_status`、`ci.actions` 的载荷（§3.13）、作业日志（§3.14）和源码包（§3.15）。 | `pkg/protocol/protocol.go` |
 | 1.1 | 注册请求里的 `protocol_version`。带 `resume` 的任务树（§3.16 到 §3.22）。`waiting_children`、`waiting_answer` 和 `ready_to_resume` 三个状态。带任务的心跳间隔不超过 10 秒。步骤用的受限令牌。 | `pkg/protocol/protocol11.go` |
 | 1.2 | 工位直接向代码托管平台取源码（§3.23）：认领应答里的 `source`、换源码下载地址的端点、结果里的 `source`。它没有单独公布版本号。 | `pkg/protocol/protocol12.go` |
 | 1.3 | 任务凭据与身份通道（§3.24）。本二进制以 `protocol_version: "1.3"` 登记。 | `pkg/protocol/protocol13.go` |
+| 1.4 | 工位级心跳里的两个可选字段：Runner 的版本号与 `cleaning` 状态（§3.4、§3.25）。本二进制登记时仍报 `protocol_version: "1.3"`。 | `pkg/protocol/protocol14.go` |
 
-兼容规则：
+版本之间的规则：
 
 - 每个版本都只增加不修改。已有的类型、字段和取值都不变，新字段都是可选的。解不开的新字段按不存在处理：写坏的 `source` 或 `task_credential` 不会让认领失败，Runner 保持上一个版本的行为（`pkg/protocol/protocol11.go`、`protocol12.go`、`protocol13.go`）。
 - 保存的登记信息出自另一个协议版本的 Runner 时，启动时重新登记（`internal/runner/runner.go`）。要求更高版本的任务只派给登记的 `protocol_version` 不低于它的工位（`protocol/PROTOCOL.md` §3.1）。
 
 ## 10. GitHub 任务来源（实验性，ADR-007）
 
-以 GitHub 为任务来源时，Runner 不经过控制面：它向一个 GitHub 仓库登记成自托管 runner（self-hosted runner），这个仓库的工作流的作业直接从 GitHub 领取。仓库地址现在只支持 `github.com`。用到的 GitHub 接口没有公开文档，也没有兼容性承诺；做法对照官方客户端 actions/runner 的 2.339.0 版写成，登记时报给 GitHub 的也是这个版本号。GitHub 调整这些接口之后，这一部分要跟着改。
+以 GitHub 为任务来源时，Runner 不经过控制面：它向一个 GitHub 仓库登记成自托管 runner（self-hosted runner），这个仓库的工作流的作业直接从 GitHub 领取。仓库地址只支持 `github.com`。用到的 GitHub 接口没有公开文档，也没有兼容性承诺；做法对照官方客户端 actions/runner 的 2.339.0 版写成，登记时报给 GitHub 的也是这个版本号。GitHub 调整这些接口之后，这一部分要跟着改。
 
-现状：2026-12-13 已在 x86_64 的 Linux 上对着 GitHub 的真实服务核对过登记、领取作业、续租、经 GitHub 接口检出、步骤状态、日志与结果、作业在运行中被取消、步骤以非零的退出码结束这几种情形；2026-12-14 已在鸿蒙电脑上核对过登记、领取作业、经 GitHub 接口检出、编译并运行 C++ 程序与它的测试用例、步骤状态、日志与结果、步骤以非零的退出码结束。还没有核对：作业超时之后的结果上报、`if`、`with` 与 `env` 里带表达式的值、远端动作。
+现状：已在 x86_64 的 Linux 上对着 GitHub 的真实服务核对过登记、领取作业、续租、经 GitHub 接口检出、步骤状态、日志与结果、作业在运行中被取消、步骤以非零的退出码结束这几种情形；在鸿蒙电脑上核对过登记、领取作业、经 GitHub 接口检出、编译并运行 C++ 程序与它的测试用例、步骤状态、日志与结果、步骤以非零的退出码结束。还没有核对：作业超时之后的结果上报、`if`、`with` 与 `env` 里带表达式的值、远端动作。
 
 | 阶段 | Runner 做什么 | 出处 |
 |---|---|---|

@@ -1,28 +1,8 @@
-# Runner 协议（runner-protocol/1.3 · RFC 草案）
+# Runner 协议（runner-protocol/1.4）
 
 > 英文版：[PROTOCOL.en.md](PROTOCOL.en.md)。中文为正本；两份不一致时以中文为准。
 
-> 状态：**草案**。本文件是控制面的对外契约与 Runner 实现的依据。
-> 12-01 晚：两处向后兼容扩展（§3.1 `task_types`、§3.4 `task_status`），起因是 Runner 实现时发现「只会跑 ci.job 的工位会领走别的类型的任务」「申请审批后 Runner 无从得知裁决」。
-> 12-02 晚：向后兼容扩展（§3.1 `renew_before_sec`、新增 §3.12 续期），起因是工位令牌 24h 到期后只能凭票据重新注册——鸿蒙设备要人工投票据，工位无法长期在线。
-> 12-03：新增 §3.13 Actions 作业（`payload.type = ci.actions`）——控制面补上 Actions 服务端（run 编排，ADR-005），每个作业是一条任务，结论写在结果文件里。
-> 12-06：向后兼容扩展（新增 §3.14 作业日志）——构建记录页要能看到每个作业的完整步骤输出，而结果文件只留得下每步末尾各 1 KiB；产物接口一条任务只有一个槽位，所以单开一个端点。同日晚些时候 `out` 记录加了 `elapsed_ms`（这段输出到达时距本步骤开始的毫秒数），页面在每行输出前显示耗时用；没有这个键的旧日志照常能读。
-> 12-07：向后兼容扩展（§3.13 新增「uses 步骤」一节，新增 §3.15 取源码接口）——Actions 作业里的 `uses:` 步骤改由 Runner 执行（内置 `actions/checkout`、本地 / 远端动作）；载荷新增可选的 `job.source`（源码说明）与 `job.actions_base_url`（动作站点）。两者都不给时，只有 `actions/checkout` 步骤会失败并说明原因，别的步骤照常。
-> 12-07 晚：向后兼容扩展（§3.10 仓库密钥的标签、§3.13 `secrets` 上下文）——Actions 作业能用到仓库密钥了：控制面把作业引用到的密钥以 `repo:<仓库 id>:<密钥名>` 标签列进 `credentials_scope`，Runner 在作业开始前换齐；密钥只进表达式求值，日志与结果里一律写成 `***`。
-> 12-07 深夜：向后兼容扩展（§3.4 `task_status` 新增取值 `cancel_requested`，§3.13 执行规则第 9 条）——run 被取消后，Actions 作业原来只能一走了之：租约被收回、Runner 得到 409，`if: always()` 这类收尾步骤从来没机会跑。现在控制面先留着租约、在心跳里回 `cancel_requested`，Runner 终止正在跑的步骤，把收尾步骤跑完再照常交回作业结果（结论 `cancelled`）；收尾步骤有一个宽限期（缺省 5 分钟），到期没结束就强制停止、按失败上报。§4 记下了控制面一侧的整套取消规则（没被认领的立即终结；在工位手上的请求取消之后，任务随 Runner 的上报终结，工位失联不重派，宽限期 600 秒兜底）。
-> 12-07 午后：向后兼容扩展（§3.13 新增「工作流命令」一节）——步骤输出里的 `::add-mask::` / `::set-output::` / `::group::` / `::warning::` / `::stop-commands::` 这类命令原先只是普通文本，原样进日志、不起作用。现在由 Runner 按 actions/runner 的规则处理：打码、传输出、日志分组，写进日志的行与 GitHub 原始日志同格式（页面据此折叠分组、标出警告与错误）。载荘认领流程没有变化，旧工位照常能跑（只是不处理这些命令）。
-> 12-07 傍晚：向后兼容扩展（§3.13 结果文件新增 `annotations` / `annotations_dropped`，新增「注解」一段）——`::warning::` / `::error::` / `::notice::` 命令、问题匹配器的命中、Runner 自己写的错误与提醒，原先只在作业日志里留一行；现在另外各记一条注解，随作业结果文件交回（挂在出现它的那一步上，带文件、行、列）。没有注解的作业，结果文件与从前逐字节一致。
-> 12-07 夜：向后兼容扩展（§3.13「表达式」一节重写，新增 `hashFiles()`）——表达式按 GitHub 的语义补齐：上下文名、函数名、属性名不分大小写（`env` 的第一层除外）、动态下标与对象筛选、`case`、函数参数个数在解析时检查、`toJSON` 带 2 空格缩进、字符串的写法（连续两个单引号表示一个引号，反斜杠不转义）。Runner 上新增 `hashFiles()`（在任务的工作目录里按模式找文件算摘要，读文件限定在任务目录之内）。表达式里没有算术（`1 + 2` 是语法错误）。载荘认领流程与结果文件的形状没有变化；原先被判成「不支持」的动态下标、对象筛选写法现在能跑了。
-> 12-07 夜（稍后）：向后兼容扩展（§3.13 的 `job` 多一个可选键 `position`）——工位名额不够时，同一次建出来的几条任务此前谁先被认领取决于任务行在库里的物理位置，不确定；现在控制面按作业在 run 里的序号认领（矩阵作业按顺序开跑，与 GitHub 相同）。这个键只给控制面排序用，Runner 不读它；没有这个键的旧控制面照常。
-> 12-07 夜（第三批）：向后兼容扩展（§3.13 的 `job` 多五个可选键）——`container` / `services`（作业容器与服务容器）与 `environment`（作业环境）：Runner 认得出并校验写法，结果文件多了 `environment` / `environment_url`；这一版 Runner 还不能在容器里执行作业，用得上容器运行时的作业在 Set up job 这一步失败并说明原因（见「作业容器与服务容器」）。`secret_aliases` 与 `called_job_id`（见「密钥别名与被调用的工作流里的作业 id」）：控制面把作业级 `uses`（调用另一个工作流）展开成普通作业下发，这两个键让被调用的工作流里的密钥名与 `github.job` 照原样对上 GitHub。都是可选键，没有它们的任务与从前一样。
-> 12-08：向后兼容扩展（§3.10 环境密钥的标签）——控制面有了环境与部署保护规则（必需的审查者、等待计时器、部署的分支与标签）：作业声明了环境（`jobs.<id>.environment`）时要先过这些规则才开始；规则通过之后，环境里的密钥以 `env:<环境 id>:<密钥名>` 标签列进 `credentials_scope`，与仓库密钥同名时以环境密钥为准（Runner 先换仓库密钥、再换环境密钥）。环境里的变量经 `vars` 上下文给作业。拿不到这种标签的任务（不是保护规则已通过的环境作业）照常运行，只是 `secrets` 里没有环境的那几项。
-> 12-08（稍后）：向后兼容扩展（§3.13 `context.vars` 带仓库变量）——控制面有了仓库变量（Actions 的 `vars` 上下文的仓库一级，对照 GitHub 的配置变量）：这个仓库的全部变量明文写进任务载荷的 `context.vars`（键一律大写），与作业引用的环境变量同名的以环境变量为准，作业里引用到却没有设置的名字补成空串（同 GitHub：没设置的变量取到空串）。需要人工放行的运行（fork 来源）也照给——GitHub 只对密钥限制 fork 上的构建。载荷的形状没有变化，旧 Runner 照常；只是 `vars` 里从此有值。
-> 12-09：向后兼容扩展，文档版本升到 1.1——**只增加不修改，只讲 1.0 的 Runner 照常工作**；讲 1.1 的 Runner 对上还没有这些的控制面也照常工作（应答里没有新字段就按 1.0 行事）。这一版带来任务树：一条任务可以把事情委派成子任务、向人提问、申请审批、交还工位，等有了结果再续做。为此注册请求多一个可选的 `protocol_version`（§3.1），认领应答多 `task.tree`、`task.protocol` 与顶层的 `resume`（§3.2），新增五个端点（§3.16 委派、§3.17 向人提问、§3.18 申请审批、§3.19 交还工位、§3.21 取子任务的产物）与三个不占工位的任务状态（§3.22）；心跳应答的 `task_status` 因此多了三个取值（§3.4）。Runner 一侧另有：任务运行期间带任务的心跳间隔有了上限（缺省 10 秒，§3.4），`ci.job` 的步骤可以用一枚受限令牌调四种任务树请求（委派、向人提问、申请审批、交还工位，§3.16–§3.19）。1.0 已有的内容一字未改（只有文档标题里的版本号升到 1.1）。
-> 12-09（安全修复）：向后兼容的收紧（§3.1「票据限定主机名」）——签发注册票据时可以限定主机名；同一主机名重新注册只认为它签发的票据，并且作废这台工位之前的令牌。讲 1.0 / 1.1 的 Runner 都不用改：重新注册时照常出示票据，只是这张票据要为该主机名签发。
-> 12-09（稍后）：向后兼容扩展，协议次版本 1.2——**只增加不修改，只讲 1.1 的 Runner 照常工作**。新增「源码直连」（§3.23）：认领应答多一个可选的顶层 `source`（§3.2），新增一个端点 `POST …/source-ticket`（§3.23），`/result` 的请求体多一个可选的 `source` 对象（§3.7）。应答里没有 `source` 的任务一切照旧——源码仍由控制面取出、经 §3.15 交给工位。这一版没有单独发布：Runner 的协议版本号直接升到 1.3（见下一条与 §3.23 末尾）。
-> 12-10：文档版本升到 1.3——**只增加不修改，讲 1.0 / 1.1 的 Runner 照常工作**。这一版带来按任务的短期凭据：讲 1.3 的 Runner 认领时，应答里多一件 `task_credential`，只对这一个任务、这一次持有有效，此后这个任务的任务级请求都改用它；长期的工位令牌只在认领、心跳、续期三处出现。栅栏请求头与「收到 409 就停手」的约定不变，旧版工位不受影响（工位登记成 1.3 之日起对它收紧，另有一个总开关可以退回）。同一节另写明工位一侧的身份通道：工位令牌存进系统密钥库，经 3 号描述符交给 Runner，不再落盘。源码直连（§3.23）随这一版一起发布；按任务的短期凭据与身份通道的全部内容集中在 §3.24。1.1 已有的内容只更正了三处（续期链最长天数的说法、两处「落盘」），其余一字未改（只有文档标题里的版本号升到 1.3）。
-> 正本在本仓，以本文件为准。
-> 与最初设计稿的差异见文末「与技术方案的差异」。文中的「技术方案」「M1」「SEC-9.5」是开发时对设计稿、里程碑与评审轮次的叫法。
+> 状态：现行版本 1.4，控制面与 Runner 都已实现。本文件是控制面的对外契约与 Runner 实现的依据；各版本的沿革见更新日志 `CHANGELOG.md`。
 
 ## 1. 总则
 
@@ -31,10 +11,24 @@
   1. `ticket_secret`——一次性注册票据，只用于 `POST /v1/runners/register`，用完即废。
   2. `worker_token`——工位身份，注册时下发，有效期 24 小时，放在 `Authorization: Bearer`。到期前可用它换新令牌（§3.12，不需要票据）；续期链有上限（缺省 30 天，控制面可配，§3.12），之后必须凭票据重新注册。
   3. `scoped_token`——任务级短期凭证，认领时随任务下发，有效期对齐租约；只能用来换它被授权的那一个标签的明文（`POST /v1/credentials/resolve`）。
-  4. `task_credential`（12-10 增，协议 1.3）——按任务的短期凭据，讲 1.3 的工位认领时下发，只对这一个任务、这一次持有有效；此后这个任务的任务级请求都用它，工位令牌不再出现在任务执行的路径上（§3.24）。
-- **平台密钥不下发**：认领响应里只有凭证标签与 scoped token，明文密钥只在 harness 用 scoped token 换取时出现一次，任务结束即撤销。
+  4. `task_credential`——按任务的短期凭据，讲 1.3 的工位认领时下发，只对这一个任务、这一次持有有效；此后这个任务的任务级请求都用它，工位令牌不出现在任务执行的路径上（§3.24）。
+- **平台密钥不下发**：认领响应里只有凭证标签与 scoped token，明文密钥只在 Runner 用 scoped token 换取时出现一次，任务结束即撤销。
 - **旧主必须让位**：每个任务级写操作都带当前 `fencing_token`（请求头 `X-Ohpcd-Fencing-Token`）。收到 `409 fencing_conflict` 表示租约已被回收或换代——Runner 必须**立刻停止该任务、丢弃本地状态、重新认领**，绝不能重试原写操作。
 - **执行者不自证**：Runner 上报的只是结果摘要与产物；`completed` 只能由独立验收器写入。
+
+### 1.1 版本与兼容
+
+- **版本怎么声明**：Runner 在登记请求里带 `protocol_version`（§3.1），说明它讲的协议版本；不带按 `1.0` 理解。讲 1.4 的 Runner 登记时报 `"1.3"`（§3.25）。
+- **扩展规则**：新的内容只以可选字段、可选端点或新增取值的形式加入，已有的端点、字段与取值不改。应答里没有出现的可选字段，按本文件为它写的缺省理解；不认识的可选字段忽略。
+- **各版本带来的内容**：
+
+| 版本 | 带来的内容 | 对应章节 |
+|---|---|---|
+| 1.0 | 基本闭环：登记与续期、认领、心跳、进度、产物、结果、失败、申请审批、换明文、取模型 key，以及 Actions 作业、作业日志与经控制面取源码 | §3.1–§3.15、§4、§5 |
+| 1.1 | 任务树：委派、向人提问、申请审批并释放工位、交还工位、续做、取子任务的产物；带任务的心跳要密；步骤用受限令牌 | §3.16–§3.22、§3.2、§3.4 |
+| 1.2 | 源码直连：认领应答带 `source`，换取限时下载地址，`/result` 带 `source` | §3.23、§3.2、§3.7 |
+| 1.3 | 按任务的短期凭据（`task_credential`）与工位一侧的身份通道 | §3.24 |
+| 1.4 | 工位级心跳带 Runner 版本号与清理状态（`runner_version`、`cleaning`）；任务结束后的清理重试，清不掉时暂停接任务 | §3.25、§3.4、§3.5 |
 
 ## 2. 传输与信封
 
@@ -60,7 +54,8 @@
   "os": "linux",
   "capabilities": ["linux", "shell", "python"],
   "max_concurrent_tasks": 2,
-  "version": "runner-protocol/1.0",
+  "version": "<Runner 二进制的版本号>",
+  "protocol_version": "1.3",
   "isolation_level": "strong",
   "task_types": ["ci.job"]
 }
@@ -88,20 +83,20 @@
 
 同一 `(tenant_id, hostname)` 重复注册 = 重新注册：工位 id 不变，负载计数归零，下发新令牌。错误：`ticket_invalid` / `ticket_expired` / `ticket_revoked` / `ticket_exhausted`（401）；字段不合法 422。
 
-**票据限定主机名**（12-09 增；安全修复，迁移 024。控制面登记时检查）：签发票据（`POST /v1/runners/join-tickets`）时可以带可选的 `hostname`（1–253 个字符，与登记时的主机名同一条校验：非空、无首尾空白、无控制字符；不合法 422），这张票据就只能用来登记这个主机名；不带就是不限定。登记时的规矩：
+**票据限定主机名**（由控制面在登记时检查）：签发票据（`POST /v1/runners/join-tickets`）时可以带可选的 `hostname`（1–253 个字符，与登记时的主机名同一条校验：非空、无首尾空白、无控制字符；不合法 422），这张票据就只能用来登记这个主机名；不带就是不限定。登记时的规矩：
 
 - 票据限定了主机名：只能登记这个主机名；拿来登记别的主机名 → 403 `ticket_hostname_mismatch`。
 - 票据没限定主机名：只能登记「这个租户里还没有工位记录」的主机名。主机名已经有工位记录（上面的重新注册：重装、令牌丢了、协议版本变化后的重新登记）时，必须用为这个主机名签发的票据，否则同样 403 `ticket_hostname_mismatch`。
-- 重新注册成功后，这台工位此前签发的 `worker_token` 全部作废（旧令牌立刻 401 `auth_token_revoked`），应答里的新令牌照常使用；续期（§3.12）不受影响。常驻的 Runner 重新注册后改用新令牌即可，不需要别的配合。
+- 重新注册成功后，这台工位在重新注册之前签发的 `worker_token` 全部作废（旧令牌立刻 401 `auth_token_revoked`），应答里的新令牌照常使用；续期（§3.12）不受影响。常驻的 Runner 重新注册后改用新令牌即可，不需要别的配合。
 - 主机名是 Runner 登记时自己报的：这条规矩不是设备认证，拿到为某主机名签发的票据的人可以在任何机器上用这个主机名登记。
 
 错误码 `ticket_hostname_mismatch` 的文案：`这台主机名已经有工位记录，需要用为这个主机名签发的票据`。被拒的登记不留痕迹（票据用量不扣，工位记录不变）。
 
-**工位组**（12-08 增；控制面 ADR-006，对应 GitHub Actions 的 runner 组）：工位属于哪个组由控制面决定——用票据登记时，进签发票据时指定的组（票据没指定就是租户的默认组）。登记请求与应答都不带组，Runner 不需要、也不能自己声明属于哪个组；重新登记不改变工位所在的组。
+**工位组**（控制面 ADR-006，对应 GitHub Actions 的 runner 组）：工位属于哪个组由控制面决定——用票据登记时，进签发票据时指定的组（票据没指定就是租户的默认组）。登记请求与应答都不带组，Runner 不需要、也不能自己声明属于哪个组；重新登记不改变工位所在的组。
 
-**协议版本**（12-09 增，协议 1.1；可选字段，只增加不修改）：请求体可以带 `"protocol_version": "1.1"`，说明这个工位讲 1.1。`version` 照旧发二进制版本，含义不变。控制面把 `protocol_version` 记在工位上，不带按 1.0 理解；要求 1.1 的任务只派给 `protocol_version` 不低于 1.1 的工位（§3.2）。
+**协议版本**（可选字段）：请求体可以带 `"protocol_version"`（如 `"1.3"`），说明这个工位讲的协议版本。`version` 发的是 Runner 二进制的版本号。控制面把 `protocol_version` 记在工位上，不带按 1.0 理解；登记接受 `"1.0"`、`"1.1"`、`"1.2"`、`"1.3"` 四个取值，别的取值 422。要求 1.1 的任务只派给 `protocol_version` 不低于 1.1 的工位（§3.2）。
 
-Runner 一侧：讲 1.1 的 Runner 每次注册都带 `protocol_version: "1.1"`，并把协议版本记进保存的登记信息。启动时发现保存的登记信息是旧版本的 Runner 留下的（没有记协议版本，或记的不是现在讲的版本），按「登记要与事实一致」处理（§5 第 10 条）：重新注册一次，控制面这才知道这个工位现在讲 1.1，之后不再重复；工位编号不变（同一 `(tenant_id, hostname)` 重复注册即更新）。重新注册需要票据，所以升级后的第一次启动要喂一次票据（主机名已经有工位记录，这张票据要为该主机名签发——见上面的「票据限定主机名」）。
+Runner 一侧：Runner 每次注册都带 `protocol_version`，并把协议版本记进保存的登记信息。启动时发现保存的登记信息里记的协议版本与现在讲的不一致（没有记，或记的不是现在讲的版本）时，按「登记要与事实一致」处理（§5 第 10 条）：重新注册一次，让控制面知道这个工位现在讲的版本，之后不再重复；工位编号不变（同一 `(tenant_id, hostname)` 重复注册即更新）。重新注册需要票据，所以 Runner 升级后协议版本变了，第一次启动要喂一次票据（主机名已经有工位记录，这张票据要为该主机名签发——见上面的「票据限定主机名」）。
 
 ### 3.2 认领 `POST /v1/runners/claim`（鉴权：工位令牌）
 
@@ -126,17 +121,17 @@ Runner 一侧：讲 1.1 的 Runner 每次注册都带 `protocol_version: "1.1"`�
 }
 ```
 
-匹配规则：任务类型在工位登记的 `task_types` 里（未登记则不限）+ 能力子集 + 隔离级别够用（`strong` 工位可领一切；`workspace` 可领 `workspace`/`degraded`；`degraded` 只领 `degraded`）+ 退避到期 + 未过截止 + **工位所在的组用得上任务的仓库**（12-08 增：组对全部仓库开放，或任务的仓库授权给了这个组；工作流用 `runs-on` 的 `group:` 指定了组的任务，只有那个组的工位能领）+ 优先级。工位组由控制面按库里的记录判断，认领请求不带组。满载返回 429 `worker_at_capacity`（Runner 应视为忙，不重试直到有空槽）。
+匹配规则：任务类型在工位登记的 `task_types` 里（未登记则不限）+ 能力子集 + 隔离级别够用（`strong` 工位可领一切；`workspace` 可领 `workspace`/`degraded`；`degraded` 只领 `degraded`）+ 退避到期 + 未过截止 + **工位所在的组用得上任务的仓库**（组对全部仓库开放，或任务的仓库授权给了这个组；工作流用 `runs-on` 的 `group:` 指定了组的任务，只有那个组的工位能领）+ 优先级。工位组由控制面按库里的记录判断，认领请求不带组。隔离要求低于 `strong` 且属于某个仓库的任务另有一条：只派给登记人是这个仓库负责人的工位，或平台运营的公共机器（登记人是平台管理员，并且所在的组对全部仓库开放），别的工位领不到；登记人与这几项事实由控制面按库里的记录判断。满载返回 429 `worker_at_capacity`（Runner 应视为忙，不重试直到有空槽）。
 
-**长轮询**（12-08 增，可选字段，只增加不修改）：
+**长轮询**（可选字段）：
 
-- 请求体可以带 `"wait_ms": <0..控制面上限>`：没有可领的任务时，控制面最多把这次请求挂这么久，期间有任务入队就立刻认领并应答；到了期限仍然没有任务，回现在这样的空应答，并在 `data` 里带上 `"claim_wait_ms": <这次实际等的上限，毫秒>`。
-- 不带 `wait_ms`（或为 0）时行为与从前完全一样：立刻回空应答，不带 `claim_wait_ms`。控制面自己的等待上限（缺省 20 秒）小于请求的 `wait_ms` 时按控制面的来，`claim_wait_ms` 回的是实际采用的上限。
-- 工位一侧的约定：`claim_wait_ms` 大于 0 说明控制面确实替工位等过了，工位紧接着再发下一次认领（中间留一点间隔）；应答里没有这个字段说明控制面不支持长轮询（旧版本），工位退回按自己的轮询间隔（缺省 2 秒）认领。
+- 请求体可以带 `"wait_ms": <0..控制面上限>`：没有可领的任务时，控制面最多把这次请求挂这么久，期间有任务入队就立刻认领并应答；到了期限仍然没有任务，回空应答，并在 `data` 里带上 `"claim_wait_ms": <这次实际等的上限，毫秒>`。
+- 不带 `wait_ms`（或为 0）时立刻回空应答，不带 `claim_wait_ms`。控制面自己的等待上限（缺省 20 秒）小于请求的 `wait_ms` 时按控制面的来，`claim_wait_ms` 回的是实际采用的上限。
+- 工位一侧的约定：`claim_wait_ms` 大于 0 说明控制面确实替工位等过了，工位紧接着再发下一次认领（中间留一点间隔）；应答里没有这个字段时，工位按自己的轮询间隔（缺省 2 秒）认领。
 - 等待期间工位要照常发心跳、续令牌——认领请求不能挡住工位的主循环。工位关停时中断在途的认领；工位有槽位空出时不要中断在途的认领（它可能刚好领到了任务，掐断会让那个任务白白等到租约过期），等它返回后立刻补一次认领。
 - 客户端断开、控制面关停都会提前结束等待。每次重试认领都是独立的短事务，等待期间不占数据库连接、不锁工位这一行。
 
-**任务树与协议要求**（12-09 增，协议 1.1；可选字段，只增加不修改）：`task` 对象里新增两个可选字段，应答顶层新增一个可选字段，都是有才带。
+**任务树与协议要求**（可选字段，有才带）：`task` 对象里有两个可选字段，应答顶层有一个可选字段。
 
 ```json
 "tree": {"tree_id": "...", "depth": 0, "parent_task_id": null},
@@ -144,14 +139,14 @@ Runner 一侧：讲 1.1 的 Runner 每次注册都带 `protocol_version: "1.1"`�
 ```
 
 - `tree`：任务在任务树里时才有。根任务的 `depth` 是 0，`parent_task_id` 是 `null`；子任务的 `depth` 是父任务的 `depth` 加一。
-- `protocol`：任务要求 1.1 时才有。`task_api` 列出这个任务允许作业经 Runner 的回环任务接口调用的任务树请求种类，本版固定为这四项（`delegate` / `ask` / `return` / `request-approval`，§3.16、§3.17、§3.19、§3.18）；回环任务接口与命令行外壳 `tasktool` 用同名的种类调用它们。
+- `protocol`：任务要求 1.1 时才有。`task_api` 列出这个任务允许作业经 Runner 的回环任务接口调用的任务树请求种类，固定为这四项（`delegate` / `ask` / `return` / `request-approval`，§3.16、§3.17、§3.19、§3.18）；回环任务接口与命令行外壳 `tasktool` 用同名的种类调用它们。
 - `resume`（应答顶层，与 `task`、`lease` 并列）：任务是续做时才有，形状见 §3.20。
 
-控制面的匹配规则因此增加一条：任务要求 1.1 时，只派给 `protocol_version` 不低于 1.1 的工位（§3.1）——只讲 1.0 的工位领不到带 `protocol` 的任务。
+控制面的匹配规则另有一条：任务要求 1.1 时，只派给 `protocol_version` 不低于 1.1 的工位（§3.1）——只讲 1.0 的工位领不到带 `protocol` 的任务。
 
-Runner 一侧：三个字段都没有，或者控制面本来就不支持 1.1，行为与 1.0 完全一样。`tree`、`protocol` 写坏了（不是对象、`depth` 不是整数之类）不影响认领：`tree` 按没有处理，`protocol` 按没有处理——作业拿不到回环任务接口（§3.16）。**`resume` 写坏了不能按「没有」处理**：续做的任务从头再跑一遍会把子任务再委派一次，所以 Runner 一步都不执行，按基础设施错误上报（`/fail`，`is_infra_error: true`，§3.20）。
+Runner 一侧：三个字段都没有时，按普通任务执行。`tree`、`protocol` 写坏了（不是对象、`depth` 不是整数之类）不影响认领：`tree` 按没有处理，`protocol` 按没有处理——作业拿不到回环任务接口（§3.16）。**`resume` 写坏了不能按「没有」处理**：续做的任务从头再跑一遍会把子任务再委派一次，所以 Runner 一步都不执行，按基础设施错误上报（`/fail`，`is_infra_error: true`，§3.20）。
 
-**源码直连**（12-09 增，协议次版本 1.2；可选字段，只增加不修改）：应答 `data` 的顶层还可以带一个可选的 `source`，与 `grants` 并列，有才带——控制面用它告诉工位，这个任务的源码由工位自己向代码托管平台取（形状与规则见 §3.23）。**应答里没有 `source`，或者它写坏了（不是对象、`mode` 不是字符串之类），都按没有处理**：认领照常成功，源码照旧经 §3.15 由控制面转发，工位的行为与 1.1 完全一样。
+**源码直连**（可选字段，有才带）：应答 `data` 的顶层还可以带一个可选的 `source`，与 `grants` 并列，有才带——控制面用它告诉工位，这个任务的源码由工位自己向代码托管平台取（形状与规则见 §3.23）。**应答里没有 `source`，或者它写坏了（不是对象、`mode` 不是字符串之类），都按没有处理**：认领照常成功，源码经 §3.15 由控制面转发。
 
 ### 3.3 开始执行 `POST /v1/runners/tasks/{task_id}/start`（工位令牌 + fencing 头）
 
@@ -165,26 +160,40 @@ Runner 一侧：三个字段都没有，或者控制面本来就不支持 1.1，
 
 响应 `data`：`{"lease_expires_at": "...", "renewed": true, "task_status": "running"}`。空闲工位也要心跳（`task_id` 为空），否则会被判离线。带 `task_id` 时同时续租；租约已失返回 409 `fencing_conflict`。
 
-`available`（12-08 更正）：工位此刻还有没有空着的并发槽位，控制面把它写进工位的 `available` 标志，认领时先看这个标志。**任务级心跳也要如实填**——并发上限大于 1 的工位，只要还有空槽就是 `true`。（以前 Runner 的任务级心跳一律填 `false`，工位上有任务在跑时其余空槽因此领不到任务，要等下一次工位级心跳才恢复。）
+`available`：工位此刻还有没有空着的并发槽位，控制面把它写进工位的 `available` 标志，认领时先看这个标志。**任务级心跳也要如实填**——并发上限大于 1 的工位，只要还有空槽就是 `true`。
+
+`runner_version` / `cleaning`（可选字段）：只出现在**不带 `task_id`** 的工位级心跳里，都是可选字段，带 `task_id` 的心跳里没有它们。
+
+```json
+{"task_id": null, "fencing_token": null, "running_tasks": 0, "available": false, "runner_version": "0.0.3", "cleaning": true}
+```
+
+`runner_version` 是 Runner 二进制的版本号（与 §3.1 注册请求里的 `version` 同一个值），控制面可以据它刷新工位的版本号，不必等下一次注册。`cleaning` 为 `true` 表示工位处于「清理未完成」（§3.25）：有任务目录没能清掉，清掉或者挪到一边之前不接新任务——这时即使有空槽，`available` 也是 `false`（任务级心跳同样）。两个字段缺省不带（不是 `null`，是不出现）：`cleaning` 只在为 `true` 时出现。不认识它们的控制面忽略即可。
 
 `task_status`（带任务时才有，否则 `null`）：任务此刻的状态——`claimed` / `running` / `waiting_human` / `verifying`，另有 `cancel_requested`（见下）。Runner 申请审批后任务在 `waiting_human` 等人裁决，**这一段只有心跳是通的**（任务级回写都 409），靠它区分「还在等」和「已批准（回 `running`）」；被拒绝则租约已释放，心跳得到 409。
 
-`cancel_requested`（12-07 增）：控制面已请求取消这个任务（run 被取消），但**租约仍然有效**，在等 Runner 把这个任务交回来。它和 409 不是一回事：Runner 不丢弃任务，而是按任务类型收场。
+`cancel_requested`：控制面已请求取消这个任务（run 被取消），但**租约仍然有效**，在等 Runner 把这个任务交回来。它和 409 不是一回事：Runner 不丢弃任务，而是按任务类型收场。
 
 - `ci.actions` 作业：终止正在运行的那一步，后面的步骤照常求值——没写 `if` 的跳过，`if: always()` / `cancelled()` 的照常执行（所以收尾步骤能跑），然后写结果文件、上传作业日志、`/result`，作业结论是 `cancelled`（§3.13 执行规则第 9 条）。收尾步骤不一定有尽头：从收到 `cancel_requested` 起算一个宽限期（缺省 5 分钟，工位环境变量 `OHPCD_RUNNER_CANCEL_GRACE_SECONDS` 可改，最长 1 小时），到期任务还没结束就强制停止，改走 `/fail`。
 - 其它任务类型：立刻停止，`/fail`。
 - 等待人工审批时收到：不再等裁决，同样立刻停止，`/fail`。
 
-这些 `/fail` 都是 `is_infra_error: false`（取消不是基础设施故障），`error` 说明任务是被取消的（「操作已被取消」等）；收尾的那次进度上报（§3.5，`phase: "failed"`）里带 `cancelled: true`，宽限期到了才停下的（收尾步骤没有跑完）另带 `cancel_grace_exceeded: true`。控制面不回这个取值时，Runner 的行为与从前一样：取消的任务只有 409 可见，立刻停手（见总则）。
+这些 `/fail` 都是 `is_infra_error: false`（取消不是基础设施故障），`error` 说明任务是被取消的（「操作已被取消」等）；收尾的那次进度上报（§3.5，`phase: "failed"`）里带 `cancelled: true`，宽限期到了才停下的（收尾步骤没有跑完）另带 `cancel_grace_exceeded: true`。控制面不回这个取值时，取消的任务只有 409 可见，Runner 按总则立刻停手。
 
-**任务树相关的状态**（12-09 增，协议 1.1）：`task_status` 另有三个取值——`waiting_children` / `waiting_answer` / `ready_to_resume`（§3.22）。任务进入这三个状态时租约已经交还控制面，不再占着工位。Runner 在心跳里收到它们，就知道这次租约已经交还：停止这个任务的作业，不再对它回写（没有 `/result`、`/fail` 可发），清理工作目录（§3.22）。它之后对这个任务的心跳与回写得到 409 也是这个缘故，属于正常情况，不是失联。
+**任务树相关的状态**：`task_status` 另有三个取值——`waiting_children` / `waiting_answer` / `ready_to_resume`（§3.22）。任务进入这三个状态时租约已经交还控制面，不再占着工位。Runner 在心跳里收到它们，就知道这次租约已经交还：停止这个任务的作业，不再对它回写（没有 `/result`、`/fail` 可发），清理工作目录（§3.22）。它之后对这个任务的心跳与回写得到 409 也是这个缘故，属于正常情况，不是失联。
 
-**带任务的心跳要密**（12-09 增，协议 1.1）：任务运行期间带 `task_id` 的心跳，间隔不超过 10 秒（Runner 的环境变量 `OHPCD_RUNNER_TASK_HEARTBEAT_SECONDS` 可改，1–300 秒）。取消请求（上面的 `cancel_requested`）与交还状态都是靠心跳带回工位的，45 秒一拍太久。讲 1.1 的 Runner 实际按三者里最短的走：控制面给的 `heartbeat_interval_sec`、租约 TTL 的三分之一、这个上限；空闲工位的心跳（`task_id` 为空）仍按 `heartbeat_interval_sec`，不受影响。
+**带任务的心跳要密**：任务运行期间带 `task_id` 的心跳，间隔不超过 10 秒（Runner 的环境变量 `OHPCD_RUNNER_TASK_HEARTBEAT_SECONDS` 可改，1–300 秒）。取消请求（上面的 `cancel_requested`）与交还状态都是靠心跳带回工位的，45 秒一拍太久。Runner 按三者里最短的走：控制面给的 `heartbeat_interval_sec`、租约 TTL 的三分之一、这个上限；空闲工位的心跳（`task_id` 为空）仍按 `heartbeat_interval_sec`，不受影响。
 
 ### 3.5 进度 / 检查点 `POST /v1/runners/tasks/{task_id}/report`（工位令牌 + fencing 头）
 
 ```json
 {"progress": {"step": 3, "note": "running tests"}, "checkpoint_ref": "cp/9a7b/0004"}
+```
+
+任务结束时的最后一次进度（`phase: "done"` 或 `"failed"`，§5 第 5 条）带 `cleaned`：工位上有没有留下这个任务的目录。没能清掉时它是 `false`，并带 `clean_error`——原因（哪些路径还在、系统报的错；已经过日志脱敏，最长 300 字节）；清干净了不带 `clean_error`。它只是如实记录，不改变任务的结论。详见 §3.25。
+
+```json
+{"progress": {"phase": "done", "cleaned": false, "clean_error": "/var/lib/ohpcd/work/task-3f9a…：删除之后仍然存在"}}
 ```
 
 ### 3.6 产物 `PUT /v1/runners/tasks/{task_id}/artifact`（工位令牌 + fencing 头）
@@ -204,9 +213,9 @@ Runner 一侧：三个字段都没有，或者控制面本来就不支持 1.1，
 任务进入 `verifying`，该任务的 scoped token 全部撤销。**这是自报摘要**：是否 `completed` 由验收器决定。
 进入 `verifying` 之后租约不再属于工位，任务级写操作一律 409——要在结果之外补交的东西（作业日志，§3.14）必须在这之前传完。
 
-任务树里的任务（12-09 增，协议 1.1）多一个去向：它还有未结束的委派时，经 `/result` 交回不进入验收，而是转入 `waiting_children` 等子任务，应答 `data` 的 `status` 是 `waiting_children`——属于正常情况，不是错误。详见 §3.19、§3.22。
+任务树里的任务另有一个去向：它还有未结束的委派时，经 `/result` 交回不进入验收，而是转入 `waiting_children` 等子任务，应答 `data` 的 `status` 是 `waiting_children`——属于正常情况，不是错误。详见 §3.19、§3.22。
 
-请求体另有一个可选的 `source` 对象（12-09 增，协议次版本 1.2）：这个任务的源码**实际上**是怎么取的——直连成功，还是直连失败后退回了控制面转发，退回的原因是什么。形状见 §3.23。没有取过源码的任务（作业里没有 `actions/checkout`）不带。
+请求体另有一个可选的 `source` 对象：这个任务的源码**实际上**是怎么取的——直连成功，还是直连失败后退回了控制面转发，退回的原因是什么。形状见 §3.23。没有取过源码的任务（作业里没有 `actions/checkout`）不带。
 
 ### 3.8 失败 `POST /v1/runners/tasks/{task_id}/fail`（工位令牌 + fencing 头）
 
@@ -224,7 +233,7 @@ Runner 一侧：三个字段都没有，或者控制面本来就不支持 1.1，
 
 任务进入 `waiting_human`。响应 `data` 为审批请求（`status` 为 `pending` 或 `auto_rejected`——后者表示请求文本疑似提示词注入，已被自动拒绝，任务终结，**Runner 不得继续执行**）。批准后任务回 `running`，用**同一个** fencing_token 继续上报。
 
-协议 1.1（12-09）另有 `request-approval`（§3.18），与本节是两件事，两者并存：本节的 `ask-approval` 让任务停在 `waiting_human`，**工位不释放**，批准后同一进程继续；`request-approval` 让人来批准的同时**释放工位**，批准后任务重新排队、被认领后续做。本节的行为没有变化。
+另有 `request-approval`（§3.18），与本节是两件事，两者并存：本节的 `ask-approval` 让任务停在 `waiting_human`，**工位不释放**，批准后同一进程继续；`request-approval` 让人来批准的同时**释放工位**，批准后任务重新排队、被认领后续做。
 
 ### 3.10 换明文 `POST /v1/credentials/resolve`（鉴权：scoped token）
 
@@ -254,9 +263,9 @@ Runner 一侧：三个字段都没有，或者控制面本来就不支持 1.1，
 - 令牌已过期（`auth_token_expired`）、已吊销（`auth_token_revoked`）不能续：没有「过期了还能续」的宽限。
 - 审计：工位链记 `worker.token_renewed`（只有 jti 与到期时间，不含令牌）。
 
-### 3.13 Actions 作业 `payload.type = "ci.actions"`（12-03 增；同日接上表达式引擎）
+### 3.13 Actions 作业 `payload.type = "ci.actions"`
 
-控制面是 Actions 服务端的那一半（ADR-005）：它把 workflow 编译成作业 DAG，**每个作业是一条任务**，由工位执行步骤。工位要领这类任务，注册时 `task_types` 必须含 `ci.actions`（Runner 缺省已登记）。任务一律 `isolation_requirement = strong`、`max_attempts = 1`；`credentials_scope` 只列这个作业用到的仓库密钥（标签写法见 §3.10），用不到密钥的作业是 `[]`。
+控制面是 Actions 服务端的那一半（ADR-005）：它把 workflow 编译成作业 DAG，**每个作业是一条任务**，由工位执行步骤。工位要领这类任务，注册时 `task_types` 必须含 `ci.actions`（Runner 缺省已登记）。`isolation_requirement` 取仓库设定的最低隔离级别（缺省 `strong`）；需要人工放行的运行（§5 第 7 条）一律 `strong`。`max_attempts = 1`；`credentials_scope` 只列这个作业用到的仓库密钥（标签写法见 §3.10），用不到密钥的作业是 `[]`。
 
 Runner 的步骤循环照 actions/runner 的 `StepsRunner.cs`：每一步先求步骤 `env`，再求 `if`，运行，处理这一步写的文件命令（`GITHUB_ENV` / `GITHUB_OUTPUT` / `GITHUB_PATH` / `GITHUB_STEP_SUMMARY`），**失败了才**求 `continue-on-error`。步骤失败后循环不中断：后面每一步的 `if` 照常求值，没写状态函数的（包括没写 `if` 的）记 `skipped`。作业被请求取消后也是这样（见下面「执行规则」第 9 条）。
 
@@ -314,7 +323,7 @@ Runner 的步骤循环照 actions/runner 的 `StepsRunner.cs`：每一步先求�
 | `context` | GitHub 同形的上下文快照，控制面在**调度那一刻定格**：`github`（run 与仓库身份、`event`）、`needs`（只含它依赖的作业：`result` + `outputs`）、`vars` / `inputs`、`strategy`（见下） |
 | `source` | 源码说明，内置 `actions/checkout` 用它（见下面「uses 步骤」）：`available`（布尔）、`repository`（`owner/name`）、`ref`（要检出的版本）、`sha`（提交号）。整个键没有、或 `available` 不是 `true` = 控制面没有提供源码：`actions/checkout` 步骤失败并说明原因，别的步骤不受影响 |
 | `actions_base_url` | 远端动作（`uses: <owner>/<repo>@<版本>`）从哪个站点下载：`https://主机[/前缀]`，不带查询串、片段、用户名。可选项，缺省 `https://github.com`；写了但不合法算写错了（预检不过） |
-| `container` | 作业容器（`jobs.<id>.container`）：镜像名字符串，或带 `image` 的对象（对象里的其余键 `credentials` `env` `ports` `volumes` `options` 这一版 Runner 不读）。可选项，不写 = 作业直接跑在工位上。执行方式见下面「作业容器与服务容器」 |
+| `container` | 作业容器（`jobs.<id>.container`）：镜像名字符串，或带 `image` 的对象（对象里的其余键 `credentials` `env` `ports` `volumes` `options`，Runner 不读）。可选项，不写 = 作业直接跑在工位上。执行方式见下面「作业容器与服务容器」 |
 | `services` | 服务容器（`jobs.<id>.services`）：服务名 → 带 `image` 的对象；`image` 是空字符串 = 这个服务不启动（条件服务的写法）。可选项 |
 | `environment` | 作业声明的环境（`jobs.<id>.environment`）：环境名字符串，或带 `name`（必填）与 `url`（可选）的对象。可选项，不写 = 这个作业不关联环境。见下面「作业环境」 |
 | `secret_aliases` | 密钥别名（由作业级 `uses` 展开出来的作业才有）：密钥名 → `{"secret": 仓库密钥名}` 或 `{"value": 定值}`，二选一。可选项，见下面「密钥别名与被调用的工作流里的作业 id」 |
@@ -326,12 +335,12 @@ Runner 的步骤循环照 actions/runner 的 `StepsRunner.cs`：每一步先求�
 
 `context.strategy`：矩阵作业是 `fail-fast`（没写就是 `true`）、`job-index`（从 0 起）、`job-total`，写了 `max-parallel` 才有 `max-parallel`；非矩阵作业是 `{}`。
 
-`context.vars`（12-08 起带仓库变量）：这个仓库的全部变量（键一律大写；对照 GitHub 的配置变量，明文、不保密）+ 作业引用的环境的变量（同名的以环境变量为准）+ 作业里引用到却没有设置的名字（值是空串——同 GitHub，没设置的变量取到空串而不是 null）。一个都没有时是 `{}`。它是调度那一刻的快照：之后改了变量，已经派出去的任务不受影响。`vars` 之外没有别的变化：引用它的表达式（`${{ vars.APP_NAME }}`、`${{ vars['APP_NAME'] }}`）照 §3.13「表达式」的规则求值，名字不分大小写。
+`context.vars`：这个仓库的全部变量（键一律大写；对照 GitHub 的配置变量，明文、不保密）+ 作业引用的环境的变量（同名的以环境变量为准）+ 作业里引用到却没有设置的名字（值是空串——同 GitHub，没设置的变量取到空串而不是 null）。一个都没有时是 `{}`。它是调度那一刻的快照：之后改了变量，已经派出去的任务不受影响。`vars` 之外没有别的变化：引用它的表达式（`${{ vars.APP_NAME }}`、`${{ vars['APP_NAME'] }}`）照 §3.13「表达式」的规则求值，名字不分大小写。
 
-**作业容器与服务容器**。GitHub 的规则：用到作业容器或服务容器的作业必须是 Linux Runner，自托管 Runner 必须是装有 Docker 的 Linux 机器。Runner 认得出 `job.container` / `job.services`，但**这一版还不能在容器里执行作业**；作业用得上容器运行时时（作业容器有镜像，或至少一个服务容器有镜像），Runner 在宿主上依次找 `docker`、`podman`，两种结果都在 Set up job 这一步失败——一步不跑，结果文件 `conclusion: failure`、`steps: []`，上报 `preflight_failed`：
+**作业容器与服务容器**。GitHub 的规则：用到作业容器或服务容器的作业必须是 Linux Runner，自托管 Runner 必须是装有 Docker 的 Linux 机器。Runner 认得出 `job.container` / `job.services`，但**不能在容器里执行作业**；作业用得上容器运行时时（作业容器有镜像，或至少一个服务容器有镜像），Runner 在宿主上依次找 `docker`、`podman`，两种结果都在 Set up job 这一步失败——一步不跑，结果文件 `conclusion: failure`、`steps: []`，上报 `preflight_failed`：
 
 - 找不到：`error` 是 `unsupported: job.container、job.services（redis）（作业容器与服务容器需要 Docker，这台工位上没有找到 docker 或 podman；GitHub Actions 的规则相同：自托管 Runner 必须是装有 Docker 的 Linux 机器）`；
-- 找得到：`error` 说明这台工位上有容器运行时，但这一版 Runner 还不能在容器里执行作业。
+- 找得到：`error` 说明这台工位上有容器运行时，但 Runner 不能在容器里执行作业。
 
 也就是说这样的作业不会被当作「没写容器」直接派到工位上跑。位置里只列用得上的那些（只有服务容器时没有 `job.container`），服务按名字排序；文案里只有键名与服务名，不带镜像名（镜像可以是由密钥求出来的）。`job.container` 写成了对象却没有 `image`（或 `image` 是空串）是写错了，同样预检不过；服务容器的 `image` 为空不算。
 
@@ -445,7 +454,7 @@ Runner 的步骤循环照 actions/runner 的 `StepsRunner.cs`：每一步先求�
 
 **预检**（一步都不跑）：Runner 解析载荷后先整体检查，有问题就不执行任何步骤，`conclusion: failure`，`error` 写明原因并指到具体位置（多个问题用 `；` 连起来），照常写结果文件并上报。
 
-- `unsupported: ` 开头——GitHub 上合法、本阶段不执行的写法：`uses: docker://<镜像>`；`uses: actions/checkout@…` 带了不支持的输入（值是字面量时，如 `fetch-depth: 0`）；`shell: cmd`。
+- `unsupported: ` 开头——GitHub 上合法、Runner 不执行的写法：`uses: docker://<镜像>`；`uses: actions/checkout@…` 带了不支持的输入（值是字面量时，如 `fetch-depth: 0`）；`shell: cmd`。
 - 其余是写错了：表达式语法错（`${{` 没有配对的 `}}`、`if` 里 `${{ }}` 和别的文字混排、算术 `1 + 2`……）；不认识的函数（含拼错的函数名）；函数的参数个数不对；引用了这个位置看不到的上下文（作业 `env` 里用 `env` 或 `steps`、在 `if` 或 `uses` 里用 `secrets`、拼错的根）；状态函数（`success()` 等）写在 `if` 外面；`hashFiles()` 写在不能用的位置（作业 `env`、`defaults.run`、作业 `outputs`、步骤 `uses`）；自定义 shell 里没有 `{0}`；`working-directory` 越界或用了反斜杠；环境变量名不合法，或者占了 `OHPCD_` 前缀（Runner 保留）；`uses` 的写法不合法（远端动作没有 `@版本`、路径里有 `..`……）；`actions/checkout` 的 `with` 里有它没有的输入；`job.actions_base_url` 不是 `https://主机[/前缀]`。
 - 表达式求值之后才知道的问题不在这里拦：算那一步的失败，或者（`defaults.run` 求出来不合规）算作业初始化失败。动作自己的问题同理——动作目录不存在、`action.yml` 有错、Docker 动作、本地的 JS 动作、检出不支持的输入（值带表达式时）——都是**那一步**失败，作业照常执行。
 
@@ -461,7 +470,7 @@ Runner 的步骤循环照 actions/runner 的 `StepsRunner.cs`：每一步先求�
 | `GITHUB_EVENT_NAME` / `GITHUB_JOB` / `GITHUB_REF` / `GITHUB_REF_NAME` / `GITHUB_REF_TYPE` / `GITHUB_SHA` / `GITHUB_REPOSITORY` / `GITHUB_REPOSITORY_OWNER` / `GITHUB_RUN_ID` / `GITHUB_RUN_NUMBER` / `GITHUB_RUN_ATTEMPT` / `GITHUB_WORKFLOW` / `GITHUB_WORKFLOW_REF` / `GITHUB_WORKFLOW_SHA` / `GITHUB_ACTOR` / `GITHUB_TRIGGERING_ACTOR` / `GITHUB_HEAD_REF` / `GITHUB_BASE_REF` | 同名的 `github.*` 上下文（`GITHUB_JOB` 是作业 id） |
 | `GITHUB_API_URL` / `GITHUB_SERVER_URL` / `GITHUB_GRAPHQL_URL` / `GITHUB_REF_PROTECTED` / `GITHUB_REPOSITORY_ID` / `GITHUB_REPOSITORY_OWNER_ID` / `GITHUB_ACTOR_ID` | `github.api_url` / `server_url` / `graphql_url` / `ref_protected` / `repository_id` / `repository_owner_id` / `actor_id`——接入了才有 |
 | `GITHUB_WORKSPACE` | 任务工作目录（沙箱里的路径）；内置 `actions/checkout` 写了 `path` 之后是检出的那个子目录 |
-| `RUNNER_OS` | `Linux` / `Windows` / `macOS`（鸿蒙工位上报 `Linux`） |
+| `RUNNER_OS` | `Linux` / `Windows` / `macOS` / `HarmonyOS`（鸿蒙电脑的构建报 `HarmonyOS`） |
 | `RUNNER_ARCH` | `X64` / `ARM64` / `ARM` / `X86` |
 | `RUNNER_NAME` | 工位名（注册时的 hostname） |
 | `RUNNER_ENVIRONMENT` | `self-hosted` |
@@ -480,7 +489,7 @@ GitHub 有、这里不设的：`RUNNER_DEBUG`（没有调试模式）、`RUNNER_
 
 解析规则照 actions/runner 的 `FileCommandManager`：`GITHUB_ENV` / `GITHUB_OUTPUT` 里既没有 `=` 也不是 `名字<<分隔符` 的行、或者名字是空的，是格式错，**这一步失败**；多行值的分隔符找不到也是。同一步的 outputs 合计超过 1 MiB、下一步的环境合计超过 1 MiB，也是失败（自定的上限，避免把结果文件或进程环境撑爆）。四个文件本身超过 1 MiB 的，Runner 不读它的内容：写 `GITHUB_ENV`、`GITHUB_PATH` 的那一步失败（这一份不生效）；`GITHUB_OUTPUT` 按合计超限处理；`GITHUB_STEP_SUMMARY` 的那一份不收录、留提醒。整个作业经 `GITHUB_PATH` 累计收下的目录至多 1000 条（已经在册的目录重复写不多占）：再加新目录的那一份不生效，写它的那一步失败。
 
-**工作流命令**（12-07 增）。步骤进程的输出（stdout 与 stderr 都算）里独占一行的 `::命令 属性=值,…::数据`，由 Runner 按 actions/runner 的 `ActionCommandManager` 处理——命令行本身不进日志，下表「日志里留下」一栏写的是什么，日志（§3.14）里就是什么；不是命令的行原样进日志。写法规则：
+**工作流命令**。步骤进程的输出（stdout 与 stderr 都算）里独占一行的 `::命令 属性=值,…::数据`，由 Runner 按 actions/runner 的 `ActionCommandManager` 处理——命令行本身不进日志，下表「日志里留下」一栏写的是什么，日志（§3.14）里就是什么；不是命令的行原样进日志。写法规则：
 
 - 行首的空白不算；命令名不分大小写；命令要在下表里才是命令（`::不认识的名字::` 整行照普通输出走）。
 - 旧的写法 `##[命令 属性=值;…]数据` 同样认（同 actions/runner 的 `ActionCommand.TryParse`）：一行里**任何位置**出现都算，右括号之后的文字是数据，属性用分号隔开；数据与属性值里的 `%3B` `%5D` 也还原成 `;` `]`。按新写法解析不出来的行才按旧写法试。
@@ -492,7 +501,7 @@ GitHub 有、这里不设的：`RUNNER_DEBUG`（没有调试模式）、`RUNNER_
 | `add-mask::<值>` | 把值登记进这个作业的打码器：之后这个作业的所有输出、结果文件里的输出尾段、作业级输出里，这个值一律写成 `***`（作用范围是整个作业，同 GitHub）。值带换行时，整个值与去掉首尾空白的各行各登记一次。一个作业经这条命令登记的值至多 100 条、合计至多 64 KiB（自定的上限）；到了上限，这一条不登记，日志里留一行 `##[warning]` 提醒并记一条注解，这一步不因此失败。仓库密钥不受这个上限约束 | 无（回显打开时是 `::add-mask::***`）。值是空的：`##[warning]Can't add secret mask for empty string in ##[add-mask] command.`。到了上限：`##[warning]` 加一句说明（值没有登记、之后的输出里它不会被挡住） |
 | `set-output name=<名字>::<值>` | 这一步的输出 `<名字>`，后面的步骤经 `steps.<id>.outputs.<名字>` 取到；与用 `GITHUB_OUTPUT` 写的合并，同名以 `GITHUB_OUTPUT` 为准。这一步经它写的输出，按「名字 + 值」合计至多 1 MiB（与 `GITHUB_OUTPUT` 相同）、至多 10000 条，超过是命令处理出错（见下文） | 回显打开时是命令行。没写 `name`：这一步失败 |
 | `save-state name=<名字>::<值>` | 收下不存——`pre` / `post` 钩子不执行，存下的状态没有用处 | 同上 |
-| `set-env name=<名字>::<值>`、`add-path::<目录>` | 缺省禁用（同 GitHub 2020 年 10 月起），这一步失败。这一步的进程环境里有 `ACTIONS_ALLOW_UNSECURE_COMMANDS=true`（比如在作业的 `env` 里写）时生效：`set-env` 从下一步起进环境（`NODE_OPTIONS` 仍不许改，日志里留一行 `##[error]`，这一步不因此失败），`add-path` 从下一步起加到 `PATH` 最前面 | 回显打开时是命令行 |
+| `set-env name=<名字>::<值>`、`add-path::<目录>` | 缺省禁用（同 GitHub），这一步失败。这一步的进程环境里有 `ACTIONS_ALLOW_UNSECURE_COMMANDS=true`（比如在作业的 `env` 里写）时生效：`set-env` 从下一步起进环境（`NODE_OPTIONS` 仍不许改，日志里留一行 `##[error]`，这一步不因此失败），`add-path` 从下一步起加到 `PATH` 最前面 | 回显打开时是命令行 |
 | `group::<标题>`、`endgroup::` | 日志分组，页面把中间的行折叠成一组（同 GitHub） | `##[group]<标题>`、`##[endgroup]` |
 | `debug::<信息>` | 调试信息。没有调试模式，一律不显示（同 GitHub 没打开 `ACTIONS_STEP_DEBUG` 时） | 无 |
 | `warning::`、`error::`、`notice::<说明>`（可以带 `file` `line` `col` `endLine` `endColumn` `title` 属性） | 一条注解，记进结果文件的 `annotations`（见下文「注解」）。说明至多 4096 个字符 | `##[warning]<说明>`、`##[error]<说明>`、`##[notice]<说明>` |
@@ -523,7 +532,7 @@ GitHub 有、这里不设的：`RUNNER_DEBUG`（没有调试模式）、`RUNNER_
 | `pwsh` / `powershell` | `pwsh -ExecutionPolicy Unrestricted -command "[Console]::OutputEncoding=[Text.Encoding]::UTF8; . '{0}'"`（`powershell` 同） |
 | `python` | `python {0}` |
 | 自定义（如 `bash -x {0}`） | 按空白拆开，`{0}` 换成脚本路径 |
-| `cmd` | 本阶段不支持（要 Windows 原生命令行的拼接规则） |
+| `cmd` | 不支持（要 Windows 原生命令行的拼接规则） |
 
 不写 `shell` 与显式写 `bash` 的差别只有一个 `pipefail`——和 Actions 一样。PowerShell 脚本前后各加一行（同 actions/runner 的 `FixUpScriptContents`）：开头 `$ErrorActionPreference = 'stop'`（cmdlet 报错即停），结尾把 `$LASTEXITCODE` 作为进程退出码（原生命令的失败才算失败）。
 
@@ -531,7 +540,7 @@ GitHub 有、这里不设的：`RUNNER_DEBUG`（没有调试模式）、`RUNNER_
 
 已知差异：Windows PowerShell 5.1 里点载入的脚本以 `exit N` 结束时，进程退出码一律是 1（`$LASTEXITCODE` 本身是对的）；PowerShell 7 是 N。GitHub 的 runner 对 `powershell` 用的是同一引擎、同样的点载入调用方式，行为相同——要准确的退出码用 `pwsh`。
 
-**uses 步骤**（12-07 增）。`uses` 步骤由 Runner 执行，不依赖 Node 版的 actions/checkout。工位不持有仓库访问令牌，沙箱里也没有网络，所以**源码包和动作包都由 Runner 进程在宿主侧下载**（任何隔离级别都一样），经任务目录交给作业；沙箱本身不放宽。
+**uses 步骤**。`uses` 步骤由 Runner 执行，不依赖 Node 版的 actions/checkout。工位不持有仓库访问令牌，沙箱里也没有网络，所以**源码包和动作包都由 Runner 进程在宿主侧下载**（任何隔离级别都一样），经任务目录交给作业；沙箱本身不放宽。
 
 | 写法 | 含义 |
 |---|---|
@@ -592,7 +601,7 @@ env:
 - 写法的限制：`owner` / `repo` / 路径各段只能用字母、数字和 `. _ -`（`owner` 另按 GitHub 的用户名规则），不能有 `.`、`..`；版本里还可以有 `/`。
 - 上限：压缩后 32 MiB、解压后 128 MiB、2 万个条目、3 分钟；`action.yml` / `action.yaml` 至多 1 MiB。压缩包顶层那一层目录（`<repo>-<版本>/`）会剥掉；顶层不是单一目录时拒收。解包规则同上。
 - 404：这一步失败（`动作 <owner>/<repo>@<版本>：找不到这个动作（HTTP 404）：…`）；其它 HTTP 错误、连不上、超时：基础设施错误，走 `/fail`。
-- 类型：`composite` 同上。`node` / `node12` / `node16` / `node20` / `node24` 是 JS 动作：用**沙箱里 PATH 上的 `node`** 运行 `runs.main`（GitHub 的 runner 自带 node20 / node24；这里不内置 node，用工位上装的）。输入经 `INPUT_<名字>` 传入（空格换成 `_`、转大写），`GITHUB_ACTION_PATH` 指向动作目录，输出照旧走 `GITHUB_OUTPUT` 等文件命令。找不到 `node`：这一步失败，`error` 是「找不到 node：JS 动作（using: node20）要用 node 运行，这台工位的 PATH 上没有」。`pre` / `post` 钩子不执行（这一步的 `notes` 里有提醒）。`docker`：不支持。
+- 类型：`composite` 同上。`node` / `node12` / `node16` / `node20` / `node24` 是 JS 动作：用**沙箱里 PATH 上的 `node`** 运行 `runs.main`（GitHub 的 runner 自带 node20 / node24；这里不内置 node，用工位上装的）。输入经 `INPUT_<名字>` 传入（空格换成 `_`、转大写），`GITHUB_ACTION_PATH` 指向动作目录，输出走 `GITHUB_OUTPUT` 等文件命令。找不到 `node`：这一步失败，`error` 是「找不到 node：JS 动作（using: node20）要用 node 运行，这台工位的 PATH 上没有」。`pre` / `post` 钩子不执行（这一步的 `notes` 里有提醒）。`docker`：不支持。
 
 **与 GitHub 的已知差别**（自建环境的取舍）：
 
@@ -617,10 +626,10 @@ env:
 6. `continue-on-error` 为真的步骤失败：`outcome: failure`、`conclusion: success`，作业结论不受它影响（同 Actions）。
 7. `env`：Runner 给沙箱的基础环境 ← 缺省环境变量（见上） ← 作业级 `env` ← `GITHUB_ENV` 累积 ← 复合动作的 `runs.env` ← 步骤级 `env`（右边优先——`GITHUB_ENV` 写的盖作业级的，`runs.env` 盖前面几层，步骤级的盖一切，同 actions/runner）；`PATH` 另外把 `GITHUB_PATH` 累积的目录接在最前面。`OHPCD_` 前缀是 Runner 保留的（`OHPCD_TASK_ID` / `OHPCD_TASK_TYPE`）。
 8. 工作目录：步骤的 `working-directory` → `defaults.run.working-directory` → 任务工作目录；都是任务工作目录里的相对路径，不存在就先建出来。内置 `actions/checkout` 写了 `path` 不改变这里的缺省值。
-9. **取消**：run 被取消时，控制面先不收回租约，而是在心跳里回 `task_status: cancel_requested`（§3.4）。Runner 终止正在运行的那一步——记 `outcome` / `conclusion: cancelled`、`error: "cancelled"`，没有退出码，不处理它写的文件命令，日志里这一步的末尾是 `##[error]The operation was canceled.`——然后循环照常走完：后面每一步照常求 `env` 与 `if`，没写 `if` 的与 `if: failure()`（没有步骤失败时）的记 `skipped`，`if: always()` / `cancelled()` 的执行（步骤自己的 `timeout-minutes` 仍生效）。`job.status` 是 `cancelled`，作业结论也是 `cancelled`（之后的收尾步骤失败、或这时撞上作业超时，都不改），作业级 `error` 是「操作已被取消」（已有别的作业级说明时不覆盖）；照常写结果文件、上传作业日志、`/result`，由 run 层把作业记成 `cancelled`。收尾步骤最多再跑一个宽限期（§3.4），到期没结束就强制停止，按失败上报。控制面仍按老办法直接收回租约时（不回 `cancel_requested`），Runner 的下一次心跳 / 回写得到 409 `fencing_conflict`——按总则立刻停掉该作业、清理工作目录，不交作业结果。执行期间照常心跳，才能及时发现。
-10. 工作目录是空的一次性目录（§5 第 5 条）；源码由内置的 `actions/checkout` 经 §3.15 向控制面取（见上面「uses 步骤」），工位自己不访问仓库。协议次版本 1.2 起（12-09，§3.23）有一个例外：认领应答带 `source.mode = direct` 时，源码改由工位自己直接向代码托管平台取。
+9. **取消**：run 被取消时，控制面先不收回租约，而是在心跳里回 `task_status: cancel_requested`（§3.4）。Runner 终止正在运行的那一步——记 `outcome` / `conclusion: cancelled`、`error: "cancelled"`，没有退出码，不处理它写的文件命令，日志里这一步的末尾是 `##[error]The operation was canceled.`——然后循环照常走完：后面每一步照常求 `env` 与 `if`，没写 `if` 的与 `if: failure()`（没有步骤失败时）的记 `skipped`，`if: always()` / `cancelled()` 的执行（步骤自己的 `timeout-minutes` 仍生效）。`job.status` 是 `cancelled`，作业结论也是 `cancelled`（之后的收尾步骤失败、或这时撞上作业超时，都不改），作业级 `error` 是「操作已被取消」（已有别的作业级说明时不覆盖）；照常写结果文件、上传作业日志、`/result`，由 run 层把作业记成 `cancelled`。收尾步骤最多再跑一个宽限期（§3.4），到期没结束就强制停止，按失败上报。控制面不回 `cancel_requested` 而直接收回租约时，Runner 的下一次心跳 / 回写得到 409 `fencing_conflict`——按总则立刻停掉该作业、清理工作目录，不交作业结果。执行期间照常心跳，才能及时发现。
+10. 工作目录是空的一次性目录（§5 第 5 条）；源码由内置的 `actions/checkout` 经 §3.15 向控制面取（见上面「uses 步骤」），工位自己不访问仓库。有一个例外（§3.23）：认领应答带 `source.mode = direct` 时，源码由工位自己直接向代码托管平台取。
 
-### 3.14 作业日志 `PUT /v1/runners/tasks/{task_id}/logs`（12-06 增；工位令牌 + fencing 头）
+### 3.14 作业日志 `PUT /v1/runners/tasks/{task_id}/logs`（工位令牌 + fencing 头）
 
 `ci.actions` 作业（§3.13）每一步的完整输出写成**作业日志**，任务结束前上传。结果文件只留得下每步输出末尾各 1 KiB，完整输出只能另传；产物接口（§3.6）一条任务只有一个文件槽位、已被结果文件占用，所以单开这个端点。
 
@@ -661,7 +670,7 @@ X-Ohpcd-Sha256: <请求体的 sha256，十六进制>
   "job_log": {"bytes": 12345, "sha256": "…", "uploaded": true, "error": ""}
   ```
 
-  `bytes` / `sha256` 是 Runner 算出的整份日志的大小与摘要，没传上去也照写，便于对照；`uploaded` 说明传上去没有；`error` 是没传上去的原因，传上去了是空串。`job_log` 是追加的字段，只在没有作业日志的任务上缺省：`ci.job`、外部执行器的任务不带它；`ci.actions` 的日志没写成（磁盘满之类）时带 `uploaded: false` 与原因。
+  `bytes` / `sha256` 是 Runner 算出的整份日志的大小与摘要，没传上去也照写，便于对照；`uploaded` 说明传上去没有；`error` 是没传上去的原因，传上去了是空串。`job_log` 是可选字段，只在没有作业日志的任务上缺省：`ci.job`、外部执行器的任务不带它；`ci.actions` 的日志没写成（磁盘满之类）时带 `uploaded: false` 与原因。
 - 两个例外与别的回写一致：409 `fencing_conflict` 表示租约已失，Runner 立刻停手、不再回写，这份日志也就不会上传；401 之后任务报不出去，按令牌失效的惯例处理。
 - 日志写不成（建不出文件、写到一半失败）同样不影响作业：Runner 不上传它，照常上报结果。
 - 没有日志的作业：取消时被强制停止的（收尾步骤没在宽限期内结束，§3.4；照常收场的取消作业会走到这一步，日志照常上传）、租约丢失、工位关停、Runner 自身跑不起来（走 `/fail` 的那几种）。这些任务没有走到上传这一步。
@@ -705,9 +714,9 @@ X-Ohpcd-Sha256: <请求体的 sha256，十六进制>
 
 **文件放在哪里**：日志写在任务目录**之外**的辅助目录（`<任务目录>.etc`，与任务目录同级）里，由 Runner 进程创建与写入。任务目录是以可写方式交给作业的，放在里面作业就能改；bwrap 沙箱只挂了任务目录，看不到辅助目录。工作目录后端没有内核边界，日志只是不放在任务工作目录里，挡不住同一个系统用户。任务结束时辅助目录随任务目录一起清理（§5 第 5 条），所以日志必须在清理之前上传。
 
-**与结果文件里 `stdout_tail` / `stderr_tail` 的关系**：两者各自独立产生，互不相干。结果文件里每一步的 `stdout_tail` / `stderr_tail` 照旧是那一步两路输出各自的末尾（各至多 1 KiB，两个流分开，不带先后），不受日志上限的影响，也不因为有了日志而省掉。页面以作业日志为准；日志拿不到时（没有上传、被拒、已被清理）退回这两段尾巴，至少能看出每一步结尾出了什么。
+**与结果文件里 `stdout_tail` / `stderr_tail` 的关系**：两者各自独立产生，互不相干。结果文件里每一步的 `stdout_tail` / `stderr_tail` 是那一步两路输出各自的末尾（各至多 1 KiB，两个流分开，不带先后），不受日志上限的影响，也不因为有了日志而省掉。页面以作业日志为准；日志拿不到时（没有上传、被拒、已被清理）退回这两段尾巴，至少能看出每一步结尾出了什么。
 
-### 3.15 取源码 `GET /v1/runners/tasks/{task_id}/source/archive`（12-07 增；工位令牌 + fencing 头）
+### 3.15 取源码 `GET /v1/runners/tasks/{task_id}/source/archive`（工位令牌 + fencing 头）
 
 `ci.actions` 作业里的内置 `actions/checkout` 步骤（§3.13「uses 步骤」）用它取**这个任务的仓库**的源码。工位不持有仓库访问令牌、沙箱里没有网络，所以源码由控制面取出、打成包，经任务级接口交给工位。
 
@@ -738,11 +747,11 @@ Runner 一侧的处理（`internal/task/source.go`、`internal/executor/ciaction
 - 包本身有问题（不是 gzip、数据不完整、路径越界、超限……）：这一步失败，原因写在这一步的 `error` 里。
 - 用时与大小：取包加解包合计至多 15 分钟，且不超过这一步与作业剩余的时间；压缩后 256 MiB、解压后 2 GiB、20 万个条目。下载与解包是流式进行的：Runner 进程在宿主侧边收边解到这一步的检出目录，不落中间文件；作业的步骤是逐个执行的，取包解包期间没有别的步骤在运行，所以不存在被作业改写的问题。
 
-协议次版本 1.2 起（12-09，§3.23），这个接口是「经控制面转发」的取法。控制面要求某个任务直连时，工位先自己直接向托管平台取；取不到、而且控制面允许退回时，才回到这里按本节的做法取——退回之后的应答与错误归类和上面写的完全一样。
+这个接口是「经控制面转发」的取法（§3.23）。控制面要求某个任务直连时，工位先自己直接向托管平台取；取不到、而且控制面允许退回时，才回到这里按本节的做法取——退回之后的应答与错误归类和上面写的完全一样。
 
-### 3.16 委派 `POST /v1/runners/tasks/{task_id}/delegate`（12-09 增，协议 1.1；工位令牌 + fencing 头）
+### 3.16 委派 `POST /v1/runners/tasks/{task_id}/delegate`（工位令牌 + fencing 头）
 
-执行中的任务（下称父任务）把一件事委派成子任务。鉴权与前提同 1.0 的任务级写接口：工位令牌 + fencing 头，任务处于 `running`，租约属于本工位本代，否则 409 `fencing_conflict`。本节到 §3.21 的接口都只对**任务树里的任务**有意义（认领应答带 `task.tree`，§3.2）；不在任务树里的任务调用它们得到 409 `not_in_tree`。新字段一律有才带。
+执行中的任务（下称父任务）把一件事委派成子任务。鉴权与前提同其它任务级写接口：工位令牌 + fencing 头，任务处于 `running`，租约属于本工位本代，否则 409 `fencing_conflict`。本节到 §3.21 的接口都只对**任务树里的任务**有意义（认领应答带 `task.tree`，§3.2）；不在任务树里的任务调用它们得到 409 `not_in_tree`。可选字段一律有才带。
 
 请求体是一个对象，只有 `requirement` 一项——子任务的要求，与新建 AI 任务的要求同形：
 
@@ -821,9 +830,9 @@ Runner 一侧的处理（`internal/task/source.go`、`internal/executor/ciaction
 
 `tasktool` 的退出码 3 与 Runner 主命令的「3 = 基础设施错误」不是一回事：外部执行器的处理程序不要把 `tasktool` 的退出码原样当作自己的退出码，被拒绝时应当读标准输出里的 `error` 再决定怎么退出。
 
-**谁能调**。只有认领应答带 `task.protocol` 的任务，`ci.job` 的每一步才拿得到 `OHPCD_TASK_API` 与 `OHPCD_TASK_TOKEN`（§3.2）；其余任务不注入这两个变量，与 1.0 的行为一样。给步骤用的是一枚**受限的任务令牌**：只认 `GET /ctx`、`POST /report` 与 `task.protocol.task_api` 里列出的任务树请求（本版即 `delegate` / `ask` / `return` / `request-approval`）；换明文（`secret`）、1.0 的申请审批（`approval`）、取模型 key（`llm-key`）永远拒绝——步骤里的脚本因此换不到凭证明文。外部执行器的处理程序拿到的仍是完整令牌，权限与 1.0 相同，另加上述四个任务树请求。
+**谁能调**。只有认领应答带 `task.protocol` 的任务，`ci.job` 的每一步才拿得到 `OHPCD_TASK_API` 与 `OHPCD_TASK_TOKEN`（§3.2）；其余任务不注入这两个变量。给步骤用的是一枚**受限的任务令牌**：只认 `GET /ctx`、`POST /report` 与 `task.protocol.task_api` 里列出的任务树请求（即 `delegate` / `ask` / `return` / `request-approval`）；换明文（`secret`）、§3.9 的申请审批（`approval`）、取模型 key（`llm-key`）永远拒绝——步骤里的脚本因此换不到凭证明文。外部执行器的处理程序拿到的仍是完整令牌，另加上述四个任务树请求。
 
-### 3.17 向人提问 `POST /v1/runners/tasks/{task_id}/ask`（12-09 增，协议 1.1；工位令牌 + fencing 头）
+### 3.17 向人提问 `POST /v1/runners/tasks/{task_id}/ask`（工位令牌 + fencing 头）
 
 鉴权与前提同 §3.16。执行中的任务向人提一个问题，然后**交还工位**等回答。请求体：
 
@@ -856,7 +865,7 @@ Runner 一侧的处理（`internal/task/source.go`、`internal/executor/ciaction
 
 Runner 一侧：作业经回环任务接口发起（`POST $OHPCD_TASK_API/ask` 或 `ohpcd-runner tasktool ask`），请求体与应答原样透传，拒绝与失败的区分同 §3.16。`state` 为 `open` 或 `auto_rejected` 时任务已交还：应答照常先交给作业（`tasktool` 退出码 0，`data` 在标准输出），**当前这一步跑完之后**后面的步骤不再执行，结果不再上报，工位的并发占用释放、任务目录清理（§3.22）。**不认识的 `state`（以及应答里没有 `state`）一律按已交还处理**——向人提问一经成功，没有一种「作业可以继续」的情况。被控制面拒绝（422 入参不合法、409 `not_in_tree`）时租约仍在工位手里，作业可以改了再问，或者继续往下做。
 
-### 3.18 申请审批 `POST /v1/runners/tasks/{task_id}/request-approval`（12-09 增，协议 1.1；工位令牌 + fencing 头）
+### 3.18 申请审批 `POST /v1/runners/tasks/{task_id}/request-approval`（工位令牌 + fencing 头）
 
 与 §3.9 的 `ask-approval` 是两件事，两者并存：`ask-approval`（1.0）让任务停在 `waiting_human`，**工位不释放**，批准后同一进程继续；`request-approval`（1.1）让人来批准的同时**释放工位**，批准后任务重新排队、被认领后续做。鉴权与前提同 §3.16。请求体：
 
@@ -889,7 +898,7 @@ Runner 一侧：作业经回环任务接口发起（`POST $OHPCD_TASK_API/ask` �
 
 批准之后任务续做（§3.20，`answer.status` 为 `approved`）；被拒绝或到期未决时任务按失败终结，不续做。
 
-Runner 一侧：作业经回环任务接口发起（`POST $OHPCD_TASK_API/request-approval`，或 `ohpcd-runner tasktool request-approval <body.json|->`），请求体与应答原样透传。这个种类只有认领应答的 `task.protocol.task_api` 列出它时才对受限令牌开放；没有列出时回环接口直接回 403 `forbidden`（与换明文、1.0 的申请审批、取模型 key 的拒绝方式一样，请求不转给控制面），`tasktool` 退出码 4。
+Runner 一侧：作业经回环任务接口发起（`POST $OHPCD_TASK_API/request-approval`，或 `ohpcd-runner tasktool request-approval <body.json|->`），请求体与应答原样透传。这个种类只有认领应答的 `task.protocol.task_api` 列出它时才对受限令牌开放；没有列出时回环接口直接回 403 `forbidden`（与换明文、§3.9 的申请审批、取模型 key 的拒绝方式一样，请求不转给控制面），`tasktool` 退出码 4。
 
 **三种应答都是 200，`tasktool` 都按成功退出 0**，由调用方读应答 `data` 里的 `state`：
 
@@ -901,7 +910,7 @@ Runner 一侧：作业经回环任务接口发起（`POST $OHPCD_TASK_API/reques
 
 Runner 另外把这个接口经执行器接口提供给执行器（Go 接口 `executor.Context.RequestApproval`）：`open`、`auto_rejected` 以及不认识或缺失的 `state` 都按已交还收场（与回环任务接口是同一份判定），`not_required` 时执行器照常继续；控制面拒绝这次申请算任务自己的失败，连不上控制面算基础设施错误。
 
-### 3.19 交还工位 `POST /v1/runners/tasks/{task_id}/return`（12-09 增，协议 1.1；工位令牌 + fencing 头）
+### 3.19 交还工位 `POST /v1/runners/tasks/{task_id}/return`（工位令牌 + fencing 头）
 
 鉴权与前提同 §3.16。执行中的任务把工位交还，等子任务的结果。请求体：
 
@@ -909,22 +918,22 @@ Runner 另外把这个接口经执行器接口提供给执行器（Go 接口 `ex
 {"intent": "wait_children", "summary": {"note": "已委派两件事"}, "notes": "续做时先看两个子任务的结果"}
 ```
 
-- `intent` 本版只有 `wait_children`。
+- `intent` 只有 `wait_children`。
 - `summary` 可选，JSON 对象，序列化后不超过 32 KiB；`notes` 可选，不超过 4000 字符。两者在续做时原样带回（§3.20 的 `own_summary`、`own_notes`；上限以这里为准：`summary` 不超过 32 KiB、`notes` 不超过 4000 字符）。
-- 任务没有未结束的委派时返回 409 `no_open_delegation`（这种任务应当走 1.0 的 `/result`）。
+- 任务没有未结束的委派时返回 409 `no_open_delegation`（这种任务应当走 `/result`）。
 
 应答（200）`data`：`{"task_status": "waiting_children", "open_children": 2}`。租约就此结束：任务进入 `waiting_children`（§3.22），Runner 停止作业、不再回写、释放工位。委派全部结束后任务转入 `ready_to_resume`，被认领时认领应答带 `resume`（§3.20）。
 
-**不经 `return` 也可以**：任务经 1.0 的 `/result` 正常交回时，如果它还有未结束的委派，控制面不把它送进验收，而是转入 `waiting_children`，把 `result_summary` 当作给续做的摘要；没有未结束的委派时照 1.0 处理（进入 `verifying`）。因此 `/result` 的应答里 `status` 可能是 `waiting_children`，属于正常情况（§3.7）。
+**不经 `return` 也可以**：任务经 `/result` 正常交回时，如果它还有未结束的委派，控制面不把它送进验收，而是转入 `waiting_children`，把 `result_summary` 当作给续做的摘要；没有未结束的委派时进入 `verifying`。因此 `/result` 的应答里 `status` 可能是 `waiting_children`，属于正常情况（§3.7）。
 
 子任务自己一律经 `/result` 交回：`result_summary` 就是给父任务的结果，经 §3.6 上传的产物就是给父任务的产物引用。
 
 Runner 一侧：作业经回环任务接口发起（`POST $OHPCD_TASK_API/return` 或 `ohpcd-runner tasktool return`），请求体与应答原样透传。
 
 - 成功即交还：应答先交给作业（`tasktool` 退出码 0），当前这一步跑完后不再执行后面的步骤，不发 `/result`、`/fail`，释放并发占用，清理任务目录；之后对这个任务的心跳得到 409 属于正常情况（§3.22）。
-- 被控制面拒绝（409 `no_open_delegation`、409 `not_in_tree`、422）：`tasktool` 退出码 3，`error` 对象在标准输出，**租约仍在工位手里，作业继续执行**——作业可以再委派，或者照常做完，由 Runner 走 1.0 的 `/result` 交回。
+- 被控制面拒绝（409 `no_open_delegation`、409 `not_in_tree`、422）：`tasktool` 退出码 3，`error` 对象在标准输出，**租约仍在工位手里，作业继续执行**——作业可以再委派，或者照常做完，由 Runner 走 `/result` 交回。
 
-### 3.20 续做（认领应答的 `resume`，12-09 增，协议 1.1）
+### 3.20 续做（认领应答的 `resume`）
 
 子任务进入终态（`completed`、`failed`、`dead_letter`）即算结束。父任务的委派全部结束后，父任务转入 `ready_to_resume`，可以被认领；认领应答带 `resume`（§3.2）。等回答的任务得到回答之后同理。
 
@@ -984,9 +993,9 @@ Runner 一侧（`internal/task/resume.go`）：
 
 - `resume` 不合法（不是对象、`kind` 不是 `children` / `answer`、`children` 里有解不开的项）：一步都不执行，按**基础设施错误**上报——`/fail`，`is_infra_error: true`。不能按「没有」处理：续做的任务从头再跑一遍，会把子任务再委派一次。
 - 子任务的产物取不回来：同样按基础设施错误上报，见 §3.21。
-- `resume.json` 用认领应答里 `resume` 的原文写，控制面以后加了字段也原样带给作业。
+- `resume.json` 用认领应答里 `resume` 的原文写，原样交给作业。
 
-### 3.21 取子任务的产物 `GET /v1/runners/tasks/{task_id}/resume-artifacts/{child_task_id}`（12-09 增，协议 1.1；工位令牌 + fencing 头）
+### 3.21 取子任务的产物 `GET /v1/runners/tasks/{task_id}/resume-artifacts/{child_task_id}`（工位令牌 + fencing 头）
 
 前提：工位持有 `task_id` 的租约，且 `child_task_id` 在同一棵任务树里、列在这次认领的 `resume.children` 里。
 
@@ -996,9 +1005,9 @@ Runner 一侧（`internal/task/resume.go`）：
 
 Runner 一侧：第一步开始之前，对 `resume.children` 里带 `artifact` 的子任务各取一次，写进任务目录（§3.20）。下载之后核对，任何一项不符都算这一次失败：`X-Ohpcd-Sha256` 等于正文的 sha256；认领应答里带 `artifact.sha256` 时两者相等；带 `artifact.bytes` 时长度相等。失败就重试，总共至多 4 次（首次一次，重试三次，间隔 1 秒、2 秒、4 秒）；租约丢失、令牌失效、工位关停不重试。重试之后仍失败，按**基础设施错误**上报：`/fail`，`is_infra_error: true`，任务回队列、不计次——不能带着残缺的进度续做。单个产物的大小上限与工位上传产物时的上限相同（缺省 64 MiB）。
 
-### 3.22 任务树相关的状态（12-09 增，协议 1.1）
+### 3.22 任务树相关的状态
 
-新增三个状态，都**不持有租约、不占用工位**：
+三个状态，都**不持有租约、不占用工位**：
 
 | 状态 | 含义 | 去向 |
 |---|---|---|
@@ -1026,15 +1035,15 @@ Runner 把任务标记为已交还之后：
 3. **释放与清理**。停掉这个任务的心跳，释放工位的并发占用，清理任务目录（§5 第 5 条）。
 4. **之后的 409 是正常情况**。已交还的任务再收到 `409 fencing_conflict` 不按「租约丢失」处理。作业在交还之后再调任务树接口，回环接口回 409 `handed_back`（`tasktool` 退出码 4）。
 
-这一版不做的：父任务自己的中间产物不跨租约保存（§3.20）；不支持单独取消一次委派（取消子任务走现有的 `POST /v1/tasks/{task_id}/cancel`）；不支持「发出后不等结果」的委派——父任务要按完成交回（进入验收），必须先等它的委派全部结束，或者先取消它们。
+不支持的三件事：父任务自己的中间产物不跨租约保存（§3.20）；不支持单独取消一次委派（取消子任务走现有的 `POST /v1/tasks/{task_id}/cancel`）；不支持「发出后不等结果」的委派——父任务要按完成交回（进入验收），必须先等它的委派全部结束，或者先取消它们。
 
-### 3.23 源码直连（12-09 增，协议次版本 1.2；只增加不修改）
+### 3.23 源码直连
 
-§3.15 的取法是：源码一律由控制面取出、打包，经任务级接口转发给工位。工位多了，控制面的出站带宽就成了瓶颈——每个作业的源码都要经它传一遍。这一版让控制面多一个选择：**让工位自己向代码托管平台取源码**，控制面只告诉它去哪里取。一切都是可选的：控制面不在认领应答里带 `source`，工位的行为与 1.1 完全一样。
+§3.15 的取法是：源码一律由控制面取出、打包，经任务级接口转发给工位。工位多了，控制面的出站带宽就成了瓶颈——每个作业的源码都要经它传一遍。源码直连让控制面多一个选择：**让工位自己向代码托管平台取源码**，控制面只告诉它去哪里取。一切都是可选的：控制面不在认领应答里带 `source` 时，源码一律经控制面转发。
 
 #### 认领应答里的 `source`
 
-`POST /v1/runners/claim`（§3.2）应答 `data` 的顶层多一个可选字段，与 `grants` 并列：
+`POST /v1/runners/claim`（§3.2）应答 `data` 的顶层可以带一个可选字段 `source`，与 `grants` 并列：
 
 ```json
 "source": {"mode": "direct", "provider": "github", "method": "archive", "url": "https://<托管平台>/…", "fallback": "relay"}
@@ -1048,10 +1057,10 @@ Runner 把任务标记为已交还之后：
 | `url` | 否 | 取源码的地址。**不需要凭据时才给**（公开仓库的归档地址、git 方式的仓库地址）；需要凭据时不给，工位在取的时候用下面的端点换一个限时地址 |
 | `fallback` | 否 | 直连取不到时怎么办：`relay`（退回控制面转发）或 `none`（不退回，按基础设施错误处理）。**没有这个字段 = `relay`** |
 
-- `source` 写坏了不影响认领：按没有处理，照旧经控制面转发（§3.2）。
+- `source` 写坏了不影响认领：按没有处理，经控制面转发（§3.2）。
 - `mode = direct` 而 `method` 缺失、或工位不认识它的取值：按「直连取不到」处理，走下面「直连取不到时」的规则。
 - `url` 里带着只对本任务有效的限时凭据时，它是机密（见下面「凭据与地址的保密」）。
-- 控制面目前给出的 `source` 里 `provider`、`fallback` 两个键都有，`fallback` 一律是 `relay`；工位仍按上表处理键缺失的情况（没有 `fallback` 就是 `relay`）。
+- 控制面给出的 `source` 里 `provider`、`fallback` 两个键都带，`fallback` 是 `relay`；工位按上表处理键缺失的情况（没有 `fallback` 就是 `relay`）。
 - 工位只向允许名单里的主机名取源码（缺省 github.com、codeload.github.com、atomgit.com、gitcode.com——后两个是同一个平台的两个域名；工位可以追加）。名单按主机名比对，不分大小写、连端口一起比：地址里的主机名要照平台平常的写法写（`github.com:443` 与名单里的 `github.com` 不是同一项）。不在名单里的地址（回环地址、局域网地址、IP 字面量都在此列）按「直连取不到」处理，原因写「取源码地址的主机名不在允许名单里」；名单只收主机名，工位的设置里也不能把 IP 地址加进去。认领应答里的 `url` 与换来的地址都受这一条约束，归档与 git 两种取法都一样。
 
 #### 换取限时下载地址 `POST /v1/runners/tasks/{task_id}/source-ticket`（任务级凭据 + fencing 头）
@@ -1112,21 +1121,21 @@ Accept: application/json
 
 约束：仓库地址只收 `https`，不带用户名口令、不带查询串，主机名同样要在允许名单里——**git 的地址里不放凭据**，凭据也就不会进命令行参数；git 不读宿主的系统级与用户级配置（用不上宿主用户的凭据助手、代理），而且只允许 https 这一种传输、不跟随平台的跳转（git 没有「只跟同一主机名的跳转」的设置，所以一概不跟；平台要跳转的仓库，由控制面直接给最终地址，否则按「直连取不到」处理）；本机找不到 git 时算「没有可用的取源码工具」。
 
-Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制面转发的 `internal/task/source.go` 与解包的 `internal/executor/ciactions_uses.go` 没有改动——对执行器来说取源码仍是同一个接口。
+Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）、`internal/task/source.go`（经控制面转发）与 `internal/executor/ciactions_uses.go`（解包）；对执行器来说两种取法是同一个接口。
 
 #### 直连取不到时
 
 | 情形 | 处理 |
 |---|---|
-| 托管平台回 404 / 410（没有这个提交，或已无权访问）；git 方式取回的提交核对不上 | **这一步失败，不退回**——与 §3.15 里控制面回 4xx 的现状一致：作业结论 `failure`，照常写结果文件并 `/result`。`source.fallback` 是 `false`，`source.error` 写明原因 |
+| 托管平台回 404 / 410（没有这个提交，或已无权访问）；git 方式取回的提交核对不上 | **这一步失败，不退回**——与 §3.15 里控制面回 4xx 时一样：作业结论 `failure`，照常写结果文件并 `/result`。`source.fallback` 是 `false`，`source.error` 写明原因 |
 | 托管平台回 429（限流）或 5xx；连不上托管平台、超时；跳转不被允许；地址不合法；地址的主机名不在允许名单里；归档超过大小上限或没有传完；本机没有可用的取源码工具（找不到 git）；换地址时控制面回 422 `validation_error`、429 `source_ticket_limit`、502 `upstream_error`、503 `ingress_not_configured`、409 `source_mode_conflict` 或不可达 | `fallback = relay`：**退回控制面转发**——改走 §3.15，作业照常进行；`source` 记 `mode: relay`、`method: control`、`fallback: true`，`error` 写明退回的原因。`fallback = none`：**基础设施错误**，`POST …/fail`（`is_infra_error: true`，§3.8），不去碰 §3.15 |
 | 换地址时控制面回 401 / 409 `fencing_conflict` | 按总则处理（凭据失效 / 停手），不退回；带的是任务级凭据时按 §3.24 Runner 规则第 5 条，不清除工位身份 |
 
-退回之后控制面仍按 §3.15 的规则应答：控制面回 4xx（源码确实没有）时这一步照旧失败，回 5xx 或不可达时照旧是基础设施错误。所以 `fallback = relay` 的任务最坏退化成 1.1 的行为，不会比它更差——控制面对这类任务仍要能按 §3.15 给出源码包。
+退回之后控制面仍按 §3.15 的规则应答：控制面回 4xx（源码确实没有）时这一步失败，回 5xx 或不可达时是基础设施错误。控制面对这类任务要能按 §3.15 给出源码包。
 
 #### `/result` 里的 `source`
 
-`POST …/result`（§3.7）的请求体多一个可选对象，记录这个任务的源码**实际上**是怎么取的。控制面据此统计直连与转发的比例、核对带宽账，并在工位退回了转发时知道原因：
+`POST …/result`（§3.7）的请求体可以带一个可选对象 `source`，记录这个任务的源码**实际上**是怎么取的。控制面据此统计直连与转发的比例、核对带宽账，并在工位退回了转发时知道原因：
 
 ```json
 "source": {"mode": "direct", "method": "archive", "archive_sha256": "<64 位十六进制>", "archive_bytes": 123456, "fallback": false}
@@ -1143,7 +1152,7 @@ Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制
 
 - 一个作业里有几个 `actions/checkout` 就取几次：`mode` / `method` / `archive_sha256` / `archive_bytes` 记的是**最后一次**怎么取的，`fallback` 只要发生过一次就是 `true`，`error` 是最近一次失败的原因。
 - 没有取过源码的任务不带 `source`。
-- `/fail` 的请求体（§3.8）这一版没有加 `source`：直连失败且不允许退回时，原因写在 `/fail` 的 `error` 里。
+- `/fail` 的请求体（§3.8）不带 `source`：直连失败且不允许退回时，原因写在 `/fail` 的 `error` 里。
 
 #### 凭据与地址的保密
 
@@ -1156,15 +1165,15 @@ Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制
 
 #### 版本号
 
-这一版**没有单独发布**：Runner 的协议版本号连同按任务的短期凭据（§3.24）一起升到 `1.3`。讲 1.3 的 Runner 登记时带 `protocol_version: "1.3"`（§3.1），同时带有这一节的全部可选字段与可选端点；控制面只在工位登记的协议版本不低于 1.2 时才给出直连的指示。讲 1.1 的旧工位对上带 `source` 的控制面照常工作（不认识这个字段，照旧经控制面转发）。
+讲 1.3 的 Runner 登记时带 `protocol_version: "1.3"`（§3.1），带有这一节的全部可选字段与可选端点；控制面只在工位登记的协议版本不低于 1.2 时才给出直连的指示。
 
-### 3.24 按任务的短期凭据与身份通道（12-10 增，协议 1.3）
+### 3.24 按任务的短期凭据与身份通道
 
-文档版本升到 1.3，**只增加不修改**：讲 1.0 / 1.1 的 Runner 不用改，登记、认领应答、任务级接口都与从前一样。讲 1.3 的 Runner 登记时带 `protocol_version: "1.3"`（§3.1），认领应答里多一件**任务级凭据**（`task_credential`）：它只对「这一个任务、这一次持有」有效，此后这个任务的任务级请求都改用它；长期的 `worker_token` 只在认领、心跳、续期三处出现。这样做是为了让长期令牌不再出现在任务执行的代码路径上：万一被拿走的是任务级凭据，能影响的也只有这一个任务，任务一结束它就作废。
+讲 1.3 的 Runner 登记时带 `protocol_version: "1.3"`（§3.1），认领应答里带一件**任务级凭据**（`task_credential`）：它只对「这一个任务、这一次持有」有效，此后这个任务的任务级请求都改用它；长期的 `worker_token` 只在认领、心跳、续期三处出现。这样做是为了让长期令牌不再出现在任务执行的代码路径上：万一被拿走的是任务级凭据，能影响的也只有这一个任务，任务一结束它就作废。
 
-栅栏请求头（`X-Ohpcd-Fencing-Token`）和总则里「收到 `409 fencing_conflict` 就停下任务、丢弃本地状态」的约定**原样保留**。任务级凭据回答的是「来的人有没有资格替这个任务说话」，栅栏请求头回答的是「这次写入会不会覆盖新一代持有者的数据」，两个问题都要问。
+栅栏请求头（`X-Ohpcd-Fencing-Token`）和总则里「收到 `409 fencing_conflict` 就停下任务、丢弃本地状态」的约定同样适用。任务级凭据回答的是「来的人有没有资格替这个任务说话」，栅栏请求头回答的是「这次写入会不会覆盖新一代持有者的数据」，两个问题都要问。
 
-**认领应答新增的字段**（可选；与 `grants` 并列，不在 `task` 里面）：
+**认领应答里的字段**（可选；与 `grants` 并列，不在 `task` 里面）：
 
 ```json
 "task_credential": {"token": "<任务级凭据>", "expires_at": "2026-12-11T08:00:00Z"}
@@ -1172,13 +1181,13 @@ Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制
 
 - `token`：与 `worker_token`、`scoped_token` 同一种签名方式的紧凑令牌，签名用的也是控制面的同一把密钥；三种令牌的类型不同，不能互相顶替。凭据里写着（有签名保护，改不了）：类型 `task`、工位编号、租户编号、任务编号、栅栏代数（与同一次应答里 `lease.fencing_token` 相同）、签发编号、签发时间、到期时间。明文只在认领应答与换新的心跳应答里出现，控制面只保存它的摘要。
 - `expires_at`：到期时间，只是兜底（见下面「有效期与换新」）。
-- 什么时候有：工位登记的协议版本是 1.3，并且控制面的总开关打开（见下面「过渡期约定与总开关」）。其余情况下没有这个键，应答与从前逐字相同。
+- 什么时候有：工位登记的协议版本是 1.3，并且控制面的总开关打开（见下面「总开关」）。其余情况下没有这个键。
 
 **哪些请求带哪种令牌**：
 
 - 只认 `worker_token`：认领（§3.2）、心跳（§3.4）、续期（§3.12）。任务级凭据不能当工位令牌用：拿它调这三条接口是 401 `auth_invalid_token`。
-- 任务级接口，讲 1.3 的 Runner 带 `task_credential`，并且照旧带栅栏请求头：开始执行（§3.3）、进度（§3.5）、产物（§3.6）、结果（§3.7）、失败（§3.8）、申请审批（§3.9）、取模型 key（§3.11）、作业日志（§3.14）、取源码包（§3.15）、委派（§3.16）、向人提问（§3.17）、申请审批并释放工位（§3.18）、交还工位（§3.19）、取子任务的产物（§3.21）。协议次版本 1.2 的源码直连（§3.23，另行并入）新增的任务级接口（换取限时下载地址）同样按这一条办理。
-- 不变的：注册用票据；`POST /v1/credentials/resolve` 只认 `scoped_token`；任务级凭据换不到任何凭证明文。
+- 任务级接口，讲 1.3 的 Runner 带 `task_credential`，并且带栅栏请求头：开始执行（§3.3）、进度（§3.5）、产物（§3.6）、结果（§3.7）、失败（§3.8）、申请审批（§3.9）、取模型 key（§3.11）、作业日志（§3.14）、取源码包（§3.15）、委派（§3.16）、向人提问（§3.17）、申请审批并释放工位（§3.18）、交还工位（§3.19）、取子任务的产物（§3.21）。源码直连（§3.23）的任务级接口（换取限时下载地址）同样按这一条办理。
+- 另外：注册用票据；`POST /v1/credentials/resolve` 只认 `scoped_token`；任务级凭据换不到任何凭证明文。
 
 **控制面怎么校验**。每个带 `task_credential` 的请求按下面的顺序判断，任何一步不过就拒绝：
 
@@ -1196,7 +1205,7 @@ Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制
 | 凭据本身有效，但任务已经不在工位手上、已经换代，或者请求头里的栅栏代数与凭据里的不一致 | 409 `fencing_conflict`（与租约冲突是同一种应答，Runner 沿用总则的处理） |
 | 工位已登记为 1.3，仍然用 `worker_token` 调任务级接口 | 401 `worker_token_not_allowed` |
 
-不带栅栏请求头照旧是 422。控制面不在应答里区分「签名不对」与「未登记」这类可以用来探测的细节，也不回显凭据。
+不带栅栏请求头是 422。控制面不在应答里区分「签名不对」与「未登记」这类可以用来探测的细节，也不回显凭据。
 
 **任务一离开工位，凭据立刻失效**，与到期时间无关。任务以任何方式离开工位——上报结果或失败、被取消、租约过期被收回、交还工位、向人提问、申请审批并释放工位、被重新认领、管理员吊销了这台工位——之后再用原来的凭据，得到的是 401 `auth_token_revoked` 或 409 `fencing_conflict`。
 
@@ -1205,7 +1214,7 @@ Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制
 **有效期与换新**。凭据能不能用，看的是上面校验的第 3 步，到期时间只是兜底：
 
 - 任务有截止时间（`task.deadline_at`）时，到期时间取「截止时间 + 1 小时」与「签发时间 + 上限」里较早的一个；没有截止时间时是「签发时间 + 上限」。上限由控制面配置（`task_credential_ttl_seconds`，环境变量 `OHPCD_CONTROL_TASK_CREDENTIAL_TTL_SECONDS`，缺省 24 小时）。
-- 带任务编号的心跳（照旧用 `worker_token`）发现凭据的剩余有效期不足它自己有效期的三分之一时，在应答里附一张新的：
+- 带任务编号的心跳（用 `worker_token`）发现凭据的剩余有效期不足它自己有效期的三分之一时，在应答里附一张新的：
 
   ```json
   {"lease_expires_at": "...", "renewed": true, "task_status": "running",
@@ -1214,26 +1223,26 @@ Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制
 
   不需要换时没有 `task_credential` 这个键。Runner 收到后就换用新的；旧的到它自己的到期时间为止仍然可用，在途的请求不用重来。
 
-**过渡期约定与总开关**：
+**总开关**：
 
-- 升级顺序是控制面先、工位后。没有升级的工位（登记为 1.0 / 1.1）不受影响，照常可以用 `worker_token` 调任务级接口。
-- 工位上的 Runner 一升级、重新登记成 1.3，对它就开始要求任务级凭据：它的 `worker_token` 再调任务级接口是 401 `worker_token_not_allowed`。重新登记需要一张为这台主机名签发的票据（§3.1），工位编号不变。
-- 总开关 `task_credential_enforce`（控制面环境变量 `OHPCD_CONTROL_TASK_CREDENTIAL_ENFORCE`，缺省打开）是出问题时退回用的：关闭之后，认领应答里不再带 `task_credential`，任务级接口也不再拒收 `worker_token`，所有工位退回 1.1 及以前的行为；关闭之前已经下发的任务级凭据在有效期内仍然可用。Runner 因此只需要一条规则：**认领应答里有 `task_credential` 就用它，没有就用 `worker_token`**。
+- 任务级凭据只对登记为 1.3 的工位要求：登记为 1.0 / 1.1 / 1.2 的工位用 `worker_token` 调任务级接口。
+- 工位重新登记成 1.3 之后，对它就要求任务级凭据：它的 `worker_token` 再调任务级接口是 401 `worker_token_not_allowed`。重新登记需要一张为这台主机名签发的票据（§3.1），工位编号不变。
+- 总开关 `task_credential_enforce`（控制面环境变量 `OHPCD_CONTROL_TASK_CREDENTIAL_ENFORCE`，缺省打开）关掉时：认领应答里不带 `task_credential`，任务级接口也不拒收 `worker_token`；关掉之前已经下发的任务级凭据在有效期内仍然可用。Runner 因此只需要一条规则：**认领应答里有 `task_credential` 就用它，没有就用 `worker_token`**。
 - 任务执行途中开关被打开（认领时没有拿到凭据）：这台工位带 `worker_token` 的任务级请求开始被拒（401 `worker_token_not_allowed`），下一次带任务编号的心跳会补发一张 `task_credential`（见下面 Runner 规则第 5 条）。
 
-**Runner 一侧的规则**（协议 1.3）：
+**Runner 一侧的规则**：
 
-1. 讲 1.3 的 Runner 每次注册都带 `protocol_version: "1.3"`；保存的登记信息里记的不是 1.3 时，按「登记要与事实一致」（§5 第 10 条）重新注册一次。
-2. `task_credential` 只放在 Runner 进程的内存里：不写任务目录、日志、产物，加进日志脱敏表，任务结束时清除。**不交给作业步骤**——作业步骤照旧只用回环地址上的受限令牌（§3.16），看不到任务级凭据。
-3. 每个任务记住自己的凭据和栅栏代数；这个任务的任务级请求都带它，栅栏请求头照旧带。认领、心跳（带不带任务编号都是）、续期仍然用 `worker_token`。
+1. Runner 每次注册都带 `protocol_version: "1.3"`；保存的登记信息里记的不是现在讲的版本时，按「登记要与事实一致」（§5 第 10 条）重新注册一次。
+2. `task_credential` 只放在 Runner 进程的内存里：不写任务目录、日志、产物，加进日志脱敏表，任务结束时清除。**不交给作业步骤**——作业步骤只用回环地址上的受限令牌（§3.16），看不到任务级凭据。
+3. 每个任务记住自己的凭据和栅栏代数；这个任务的任务级请求都带它，并带栅栏请求头。认领、心跳（带不带任务编号都是）、续期用 `worker_token`。
 4. 心跳应答里有 `task_credential` 时换用新的（包括上面「执行途中打开开关」时补发的那一张）。
 5. **401 按这次用的是哪种令牌分开处理**：
    - 用 `task_credential` 发出的请求得到 401 或 409：停下这个任务、丢弃本地状态，不再重试（与总则相同）。**不能因此清除工位身份、重新注册**——任务级凭据失效不等于工位身份失效。
    - 用 `worker_token` 调任务级接口得到 401 `worker_token_not_allowed`：同样不清除工位身份；立刻发一次带任务编号的心跳，拿到 `task_credential` 后用它重发。心跳本身得到 409 时按租约已失去处理。
-   - 认领、心跳、续期得到 401（`worker_token` 失效）：照旧处理（§5 第 8 条）。
+   - 认领、心跳、续期得到 401（`worker_token` 失效）：按 §5 第 8 条处理。
 6. 一个任务执行过作业步骤并且结束之后，立刻续期一次 `worker_token` 并保存新的（§3.12）：任务期间被拿走的旧令牌因此最多还能用 10 分钟。续期失败不影响任务已经上报的结果；续期链到达上限时按 §3.12 重新注册。续期要限速，接连结束的任务不必每个都续一次（间隔由 Runner 的实现定）。
 
-**工位一侧的身份通道**（协议 1.3；由工位应用与 Runner 两端实现）。工位令牌存进系统密钥库，不再写成文件：Runner 启动时经一条专用通道向工位应用要令牌，只放在内存里。
+**工位一侧的身份通道**（由工位应用与 Runner 两端实现）。工位令牌存进系统密钥库，不写成文件：Runner 启动时经一条专用通道向工位应用要令牌，只放在内存里。
 
 - **通道**：工位应用启动 Runner 时创建一对 AF_UNIX 套接字（`socketpair`，字节流），把其中一端作为 **3 号文件描述符**传给 Runner；工位应用握着另一端，Runner 运行期间不关闭。不用管道：同一身份下的其他进程（包括作业进程）可以经 `/proc/<进程号>/fd/<编号>` 再次打开管道，套接字不能。Runner 启动作业进程时只绑定 0、1、2 三个描述符，这条通道不会传给作业进程。
 - **报文**：一行一个 JSON 对象，一问一答，应答带回相同的 `id`。
@@ -1245,40 +1254,67 @@ Runner 一侧的实现：`internal/task/sourcedirect.go`（直连）；经控制
   | `{"id":3,"op":"clear"}` | `{"id":3,"ok":true}` |
   | `{"id":4,"op":"ticket"}`（第二步） | `{"id":4,"ok":true,"ticket":"…"}`；或 `{"id":4,"ok":true,"ticket":null}` |
 
-  `identity` 的字段与现在 `worker.json` 里的相同。整份身份由工位应用存成系统密钥库里的一个条目。
+  `identity` 的字段与文件模式下 `worker.json` 里的相同。整份身份由工位应用存成系统密钥库里的一个条目。
 
 - **规则**：
   1. Runner 启动时先发出 `load`。有身份，并且登记参数没有变化，就照常上岗，不需要重新登记。
   2. 登记或续期成功之后，Runner 通过 `save` 把新身份交给工位应用；工位应用先写进密钥库，再应答。
   3. 控制面对 `worker_token` 回 401 时，Runner 通过 `clear` 让工位应用删掉身份，然后进入「等待票据」。
-  4. 票据（第二步）：Runner 需要登记时通过 `ticket` 向工位应用要，票据不再经过磁盘文件。第一步不变：票据文件在登记成功之后立刻删除。
+  4. 票据（第二步）：Runner 需要登记时通过 `ticket` 向工位应用要，票据不再经过磁盘文件。第一步用票据文件，登记成功之后立刻删除。
 
-- **配套的几项约定**（12-10 增，按 Runner 的实现写出）：
-  - **控制面地址变了**：身份记录（文件模式下的 `worker.json`，或通道模式交给工位应用保存的那份）多一个可选字段 `control_endpoint`——规范化之后的协议、主机、有效端口。Runner 启动时拿它与现在的控制面地址比较，只比较这三项（大小写、末尾的斜杠、省略的缺省端口不算不同）：一致就直接使用保存的身份；不一致，或者旧记录里没有这一项时，文件模式不加载旧身份，把 `worker.json` 改名为 `worker.json.prev` 留底（只留最近一份），通道模式既不使用也不清除保存的身份——两种模式都要票据重新登记。这样换控制面之后，旧控制面签发的工位令牌不会被带到新的地址去。
-  - **票据文件没能删掉**：登记成功之后票据文件删不掉时，`ohpcd-runner status --json` 的 `ticket_file_not_removed` 为 `true`（`ticket_file` 是那个文件的路径）。票据是一次性的，留在盘上应当提示用户手工删除。
+- **配套的几项约定**：
+  - **控制面地址变了**：身份记录（文件模式下的 `worker.json`，或通道模式交给工位应用保存的那份）有一个可选字段 `control_endpoint`——规范化之后的协议、主机、有效端口。Runner 启动时拿它与现在的控制面地址比较，只比较这三项（大小写、末尾的斜杠、省略的缺省端口不算不同）：一致就直接使用保存的身份；不一致，或者记录里没有这一项时，文件模式不加载保存的身份，把 `worker.json` 改名为 `worker.json.prev` 留底（只留最近一份），通道模式既不使用也不清除保存的身份——两种模式都要票据重新登记。这样换控制面之后，原控制面签发的工位令牌不会被带到新的地址去。
+  - **票据文件没能删掉**：登记成功之后票据文件删不掉时，`ohpcd-runner status --json` 的 `ticket_file_not_removed` 为 `true`（`ticket_file` 是那个文件的路径）。票据是一次性的，留在盘上应当提示用户手工删除。Runner 读取票据文件之前先核对它：必须是普通文件（不跟随符号链接）、不超过 4 KiB、类 Unix 上权限不超过 0600；不符合时不去登记，按需要新票据处理（退出码 5）并说明是哪个文件、为什么。
   - **续期的限速**：执行过作业步骤的任务结束后的那一次续期（上面第 6 条），同一个工位一分钟内最多一次。
   - **连接复用**：Runner 到控制面的连接在空闲时复用（连接池上限 4 条，空闲连接 30 秒后由工位一侧关闭）。Runner 仍然不读环境里的代理设置，带凭据的请求不跟随跳转。
   - **通道断开的时机**：主循环每次认领之前先看通道断了没有，断了就不再认领；认领请求发出之后才断开的，那一次认领到的任务不开始。断开时 Runner 另外在标准输出上写一条 `identity_channel_closed` 事件（字段 `event`、`at`、`worker_id`；`--events` 没开也写），没有带过滤运行的作业步骤各写一条 `seal_unavailable` 事件（字段 `event`、`at`、`task_id`、`step`、`reason`、`worker_id`）。事件里的说明文字与日志一样经过脱敏。
-  - **同一个任务发来两次**（12-12 增，按 Runner 的实现写出）：Runner 正在执行某个任务时又认领到同一个任务号，不开始第二个执行体，隔一个轮询间隔再认领；这一次不发心跳，任务等租约到期由控制面收回、重新排队。Runner 另外在标准输出上写一条 `duplicate_task` 事件（字段 `event`、`at`、`task_id`、`task_type`、`error`、`worker_id`）。
+  - **同一个任务发来两次**：Runner 正在执行某个任务时又认领到同一个任务号，不开始第二个执行体，隔一个轮询间隔再认领；这一次不发心跳，任务等租约到期由控制面收回、重新排队。Runner 另外在标准输出上写一条 `duplicate_task` 事件（字段 `event`、`at`、`task_id`、`task_type`、`error`、`worker_id`）。
 
-- **通道断开时 Runner 的处理**：不把令牌写到磁盘上的任何地方，也不退回到用文件保存。不再认领新任务；把手上的任务跑完并上报，然后以专用的退出码退出（**退出码 6**，1.3 新增，只用于这一种情况；退出码 5 仍是「等待票据」），由工位应用重新启动它，界面显示「身份通道已断开」。
-- **Runner 重启之后**：工位令牌在密钥库里，不受影响，Runner 重新启动后发出 `load` 就能拿回来；续期链到期之后照旧需要票据。正在执行的任务不保留（现在也不保留）：Runner 只在内存里记着哪些任务在跑，重启后这些任务的租约到期（300 秒）被控制面收回、重新排队。`task_credential` 同样只在内存里，不保存。
+- **通道断开时 Runner 的处理**：不把令牌写到磁盘上的任何地方，也不退回到用文件保存。不再认领新任务；把手上的任务跑完并上报，然后以专用的退出码退出（**退出码 6**，只用于这一种情况；退出码 5 是「等待票据」），由工位应用重新启动它，界面显示「身份通道已断开」。
+- **Runner 重启之后**：工位令牌在密钥库里，不受影响，Runner 重新启动后发出 `load` 就能拿回来；续期链到期之后需要票据。正在执行的任务不保存：Runner 只在内存里记着哪些任务在跑，重启后这些任务的租约到期（300 秒）被控制面收回、重新排队。`task_credential` 同样只在内存里，不保存。
 - **磁盘上的其他状态**：
 
   | 状态 | 处理 |
   |---|---|
-  | `worker.json`（含工位令牌） | 移进密钥库，经通道读写。升级后第一次启动时旧文件还在的话，由工位应用读出、写进密钥库，然后删除旧文件 |
-  | `host-id`（主机的稳定标识） | 保留。它不是秘密；没有它，每次启动都会登记成一台新工位 |
-  | 工作目录 | 不变：每个任务一个，任务结束后清理 |
-  | Runner 日志文件 | 不变：权限 0600、内容脱敏；`task_credential` 也要进脱敏表 |
-  | 票据文件 | 第一步不变（登记成功后删除）；第二步改为经通道提供 |
-  | 续期链 | 记在控制面；Runner 保存的到期时间与续期阈值跟着身份一起进密钥库 |
-  | 进行中的任务 | 不保存（不变） |
-  | 配置（控制面地址、主机名等） | 不变 |
+  | `worker.json`（含工位令牌） | 通道模式下存进系统密钥库，经通道读写；文件模式下就是这个文件 |
+  | `host-id`（主机的稳定标识） | 是文件。它不是秘密；没有它，每次启动都会登记成一台新工位 |
+  | 工作目录 | 每个任务一个，任务结束后清理 |
+  | Runner 日志文件 | 权限 0600、内容脱敏；`task_credential` 也要进脱敏表 |
+  | 票据文件 | 第一步用文件（登记成功后删除）；第二步经通道向工位应用要 |
+  | 续期链 | 记在控制面；Runner 保存的到期时间与续期阈值跟着身份一起保存 |
+  | 进行中的任务 | 不保存 |
+  | 配置（控制面地址、主机名等） | Runner 自己的配置文件 |
 
-- **不在工位应用里运行的 Runner 继续用文件保存**：在 Linux 服务器上直接运行的 Runner 没有工位应用，也没有这条通道，身份仍写成文件 `worker.json`（不同用户之间文件权限是有效的）。Runner 启动时发现 3 号描述符是一条套接字就用通道，否则用文件；也可以由启动参数明确指定通道在哪个描述符上。这类 Runner 照样可以用协议 1.3 的任务级凭据（它不依赖身份通道）。
+- **不在工位应用里运行的 Runner 继续用文件保存**：在 Linux 服务器上直接运行的 Runner 没有工位应用，也没有这条通道，身份仍写成文件 `worker.json`（不同用户之间文件权限是有效的）。Runner 启动时发现 3 号描述符是一条套接字就用通道，否则用文件；也可以由启动参数明确指定通道在哪个描述符上。这类 Runner 同样用任务级凭据（它不依赖身份通道）。
 - **作业进程的系统调用过滤**（Runner 一侧，与身份通道配套）：在工位应用里，作业进程与 Runner 是同一个应用身份，作业进程能读取 Runner 进程的内存，只靠「令牌只放在内存里」挡不住它。所以 Runner 在启动每个作业步骤之前，先给作业进程装上系统调用过滤，禁止 `ptrace`、`process_vm_readv`、`process_vm_writev`、`pidfd_getfd`（最后一个可以取走别的进程的文件描述符）。系统不允许安装时写一条告警，任务照常执行，并在状态里标明这一步没有带过滤运行。副作用：作业里的调试工具（调试器、跟踪系统调用的工具）用不了。
-- **Runner 进程不可转储**（Runner 一侧，与上面配套）：系统调用过滤拦不住「不经过这几个调用、直接打开 `/proc/<进程号>/mem`」这条路——同一个用户的其他进程读得了可转储进程的内存，除非系统另外启用了 Yama 一类的限制（鸿蒙上没有）。所以 `run` 子命令启动时 Runner 先把自己的进程设成不可转储（`prctl(PR_SET_DUMPABLE, 0)`）：之后同一个用户的进程打不开 Runner 的 `/proc/<进程号>/mem`，经 `/proc/<进程号>/fd` 也再次打开不了它的文件描述符。作业步骤不受影响（它们是新执行的进程映像，照常可转储）。代价是 Runner 自己不再产生核心转储文件、调试器附加不到它上面（排查 Runner 自身的问题时用环境变量 `OHPCD_RUNNER_DUMPABLE=1` 关掉这一道）。**这一道只保护 Runner 自己**：工位应用进程、同一用户的其他进程（例如用户自己开着的终端会话）如果保持可转储，作业进程仍然读得到它们的内存——工位应用里存着工位令牌，所以它也应当把自己设成不可转储（12-10 增；工位应用一侧的实现由工位应用负责）。
+- **Runner 进程不可转储**（Runner 一侧，与上面配套）：系统调用过滤拦不住「不经过这几个调用、直接打开 `/proc/<进程号>/mem`」这条路——同一个用户的其他进程读得了可转储进程的内存，除非系统另外启用了 Yama 一类的限制（鸿蒙上没有）。所以 `run` 子命令启动时 Runner 先把自己的进程设成不可转储（`prctl(PR_SET_DUMPABLE, 0)`）：之后同一个用户的进程打不开 Runner 的 `/proc/<进程号>/mem`，经 `/proc/<进程号>/fd` 也再次打开不了它的文件描述符。作业步骤不受影响（它们是新执行的进程映像，照常可转储）。代价是 Runner 自己不再产生核心转储文件、调试器附加不到它上面（排查 Runner 自身的问题时用环境变量 `OHPCD_RUNNER_DUMPABLE=1` 关掉这一道）。**这一道只保护 Runner 自己**：工位应用进程、同一用户的其他进程（例如用户自己开着的终端会话）如果保持可转储，作业进程仍然读得到它们的内存——工位应用里存着工位令牌，所以它也应当把自己设成不可转储（工位应用一侧的实现由工位应用负责）。
+
+### 3.25 任务结束后的清理与工位级心跳的两个字段
+
+协议 1.4 在线上只有三处：工位级心跳的可选字段 `runner_version` 与 `cleaning`（§3.4），收尾进度的可选字段 `clean_error`（§3.5）。其余都是 Runner 一侧的行为；不认识这些字段的控制面忽略即可。
+
+**一、任务结束后的清理：先快速重试，清不掉就暂停接任务。** 任务有了结论（`/result`、`/fail`、交还工位、租约丢失）之后，Runner 清理这个任务的一次性目录与辅助目录（§5 第 5 条），做法是：
+
+1. **先补权限，再快速重试**：删了之后那一项还在时，先把它的权限补回来再删一次——作业可以把任务目录里的目录改成属主（运行 Runner 的用户）自己也读不了的样子：类 Unix 上给下面各层目录补回属主的读写执行权限，Windows 上把权限恢复成从上级继承来的。仍然删不掉时隔一小会儿再删，等待从 1 秒起逐次加倍，累计等待约 7 秒（缺省等 1、2、4 秒各再删一次，再等就超过 8 秒的总上限；每次删除本身的耗时不算在内）。第一次就删掉的任务（绝大多数）不多等，结果上报不因此变慢。任务上下文已经取消时（工位关停、租约丢失，或者任务被取消）不重试：这时要先把手上的结论报出去，目录留给下一步。
+2. **清不掉就如实上报，然后暂停接任务**：重试之后仍然没删掉时，结果照常上报——任务的结论只由作业结果决定，不因为清理失败而改变。收尾进度（§3.5）如实写 `cleaned: false`，并带 `clean_error`。此后工位处于「**清理未完成**」：**不认领新任务**，工位级心跳里 `cleaning: true`、`available: false`，任务级心跳的 `available` 也是 `false`（§3.4）。已经认领、正在跑的任务不受影响，照常跑完并上报。
+3. **隔一段时间再清，清干净了就恢复**：处于「清理未完成」时，Runner 每隔一段时间（缺省 30 秒）把没清掉的目录再清一次。全部清掉时工位退出这个状态：先发一次工位级心跳（`cleaning` 不再为 `true`，有空槽就是 `available: true`），再恢复认领。
+4. **启动时的清扫也是同一套**：Runner 启动时清扫上一次运行留下的任务目录（§5 第 5 条；只在 Linux 的构建上进行，鸿蒙电脑的构建也在其内）。删了却仍然在的项同样让工位进入「清理未完成」——清掉或挪到一边之前不接任务，之后定时再清，按上面的规则恢复。
+5. **再清几轮仍然删不掉时，把它挪到一边**：「清理未完成」的名单上的一项再清 3 轮（缺省每 30 秒一轮）仍然删不掉时，Runner 把它改名成同一目录里的 `leftover-<UTC 时间>-<原名>`（任务结束时留下的目录连辅助目录一起挪），从名单上去掉，工位恢复接任务——不让一个作业留下的目录让工位一直停着。挪到一边的目录还留在盘上、占着磁盘：Runner 之后不再清它（下次启动的清扫在 Linux 的构建上会顺手再删一次），确认里面没有要留的东西之后可以手动删除。改名也做不了时，这一项留在名单上，工位继续不接任务。
+
+没清掉的目录与原因写进 Runner 的日志（`runner.log`）：路径与系统报的错都在，便于排查。登记进脱敏表的值（工位令牌、任务级凭据等）在写出之前遮掉。这一套不需要控制面配合；控制面如果在意，可以读收尾进度里的 `cleaned` / `clean_error` 与心跳里的 `cleaning`。
+
+标准输出的事件流（`ohpcd-runner run --events`，说明见 `docs/cli.md`）里有下面几项与清理有关：
+
+- `task_finished` 带 `cleaned`（布尔：工位上有没有留下这个任务的目录；交还工位、没有上报结果的任务也带），没能清掉时另带 `clean_error`（原因）。
+- `cleanup_pending`：工位进入「清理未完成」时发一次（第一项没清掉的目录记进来的时候）。字段：`path`（没清掉的目录）、`clean_error`（原因）、`at`；任务结束时留下的目录另带 `task_id`（启动清扫留下的项不带它：它们不一定是任务目录，辅助目录也算一项）。
+- `cleanup_set_aside`：名单上的一项再清 3 轮仍然删不掉、被改名挪到一边时发一次（紧接着名单清空时照常发 `cleanup_finished`）。字段：`path`（原来的路径）、`moved_to`（新路径）、`clean_error`（原因）、`at`；任务结束时留下的目录另带 `task_id`。
+- `cleanup_finished`：工位退出「清理未完成」时发一次（没清掉的目录全部清掉或者挪到一边的时候）。字段：`duration_ms`（处于这个状态多久）、`at`。
+
+这三个事件不带 `--events` 时也写（与 `seal_unavailable` 相同）：工位应用要在界面上说明工位为什么不接任务、从什么时候起、什么时候恢复。工位不接任务这件事同时由心跳如实报给了控制面，日志里也有同样的记录。
+
+**二、工位级心跳的两个字段**：`runner_version` 与 `cleaning`，见 §3.4。带 `task_id` 的心跳里**没有**这两个字段——它们说的是工位，不是任务。
+
+**版本号**：讲 1.4 的 Runner 登记时 `protocol_version` 报 `"1.3"`。登记接受 `"1.0"`、`"1.1"`、`"1.2"`、`"1.3"` 四个取值，报 `"1.4"` 会被拒（422）；1.4 的内容对控制面是安全的：多出来的字段被忽略，其余是 Runner 一侧的行为。所以在控制面看来，讲 1.4 的 Runner 与讲 1.3 的 Runner 没有区别；控制面要知道一个工位讲不讲 1.4，看它的工位级心跳里有没有 `runner_version` / `cleaning`，或者看二进制版本号（登记的 `version`、心跳的 `runner_version`）。
 
 ## 4. 任务状态机（控制面侧；Runner 需知道的部分）
 
@@ -1292,26 +1328,26 @@ queued ─claim→ claimed ─start→ running ─result→ verifying ─验收�
 
 固定参数：租约 TTL 300 秒；心跳 45 秒；reaper 45 秒；`max_attempts` 默认 3；退避 30 秒 / 2 分钟 / 10 分钟。
 
-**取消（12-07）**。控制面取消一个任务，按任务有没有被认领分两种：
+**取消**。控制面取消一个任务，按任务有没有被认领分两种：
 
 - 没被认领（`queued` / `lease_expired`）：立即进 `dead_letter`。
 - 在工位手上（`claimed` / `running` / `verifying` / `waiting_human`）：只是**请求取消**——租约、fencing token 都不变，心跳回 `task_status: cancel_requested`（§3.4）。之后任务怎么终结，看 Runner：
-  - 照常交回作业结果（结论 `cancelled`）：任务此前已被请求取消时，验收通过与不通过都按取消终结——任务进 `dead_letter`，`error` 是请求取消时给出的原因，不计失败次数、不重试；运行的结论是 `cancelled`；
+  - 照常交回作业结果（结论 `cancelled`）：任务已被请求取消时，验收通过与不通过都按取消终结——任务进 `dead_letter`，`error` 是请求取消时给出的原因，不计失败次数、不重试；运行的结论是 `cancelled`；
   - 走 `/fail`（`is_infra_error: false`）：按取消进 `dead_letter`，不重试、不计失败次数；
   - Runner 失联、租约过期：不重派，直接按取消进 `dead_letter`；
   - 请求之后过了宽限期（控制面环境变量 `OHPCD_CONTROL_CANCEL_GRACE_SECONDS`，缺省 600 秒）任务仍在工位上：控制面收回租约（fencing token 加一），Runner 此后的心跳与回写得到 409，按总则处理。
 
 请求取消时不撤销凭证授权、不作废审批请求——收尾步骤还要用它们；这些在任务终结时才做。预算熔断不在此列：它仍然立即收回租约。
 
-**任务树里的任务**（12-09，协议 1.1）：`running` 另有三个去向，都不持有租约、不占用工位——交还工位（§3.19），或者带着未结束的委派经 `/result` 交回 → `waiting_children`；向人提问、申请审批（§3.17、§3.18）→ `waiting_answer`；两者有了结果 → `ready_to_resume`，被认领后回到 `claimed` → `running`，带着 `resume` 续做（§3.20）。详见 §3.22。
+**任务树里的任务**：`running` 另有三个去向，都不持有租约、不占用工位——交还工位（§3.19），或者带着未结束的委派经 `/result` 交回 → `waiting_children`；向人提问、申请审批（§3.17、§3.18）→ `waiting_answer`；两者有了结果 → `ready_to_resume`，被认领后回到 `claimed` → `running`，带着 `resume` 续做（§3.20）。详见 §3.22。
 
 ## 5. Runner 侧必须做到
 
 1. **心跳**：每 `heartbeat_interval_sec` 发一次；认领到任务后立刻发一次带 `task_id` 的心跳。
 2. **退避重连**：控制面不可达时按指数退避重试（1s → 2s → … 上限 60s，带抖动），永不放弃；连续失联超过 TTL 的任务由控制面回收，Runner 恢复后会收到 409，按总则处理。
 3. **隔离如实上报**：`strong` 仅在有内核级边界时声明（Linux 用 bubblewrap / 容器）；否则报 `workspace`（一次性目录）或 `degraded`。
-4. **凭据不落盘**：`worker_token` 存平台密钥库（在工位应用里运行的 Runner 经身份通道交给工位应用写入，§3.24）；`scoped_token` 与 `task_credential`（协议 1.3）只留在进程内存；任务结束后清除。不得写入任务目录、日志、产物。
-5. **一次性目录**：每个任务一个独立工作目录，任务终态（任何路径）后清理，并把清理结果写进最后一次进度上报（`progress.cleaned = true`）。工作目录旁边的辅助目录（合成 `/etc`、隔离证据、作业日志）一并清理。
+4. **凭据不落盘**：`worker_token` 存平台密钥库（在工位应用里运行的 Runner 经身份通道交给工位应用写入，§3.24）；`scoped_token` 与 `task_credential` 只留在进程内存；任务结束后清除。不得写入任务目录、日志、产物。
+5. **一次性目录**：每个任务一个独立工作目录，任务终态（任何路径）后清理，并把清理结果写进最后一次进度上报（`progress.cleaned = true`）。工作目录旁边的辅助目录（合成 `/etc`、隔离证据、作业日志）一并清理。删不掉时先补权限、快速重试，仍然删不掉就如实写 `cleaned = false` 与原因，并暂停接新任务，隔一段时间再清；清干净了、或者再清几轮仍然删不掉的目录被改名挪到一边之后，恢复接任务（§3.25）。
 6. **不重试被拒的写操作**：收到 409 即放弃该任务本地状态。
 7. **不可信代码只去 strong**：`isolation_requirement = strong` 的任务，Runner 自评低于 strong 时根本领不到——控制面保证；Runner 不得自行降级执行。
 8. **到期前续期**：令牌剩余有效期 < `renew_before_sec` 时调 §3.12 续期，成功后立刻把新令牌保存替换旧令牌（写进密钥库，§5 第 4 条）；续期得到 401 与任何 401 同样处理（有票据就重新注册，没有就退出等人喂票据）。
@@ -1319,23 +1355,13 @@ queued ─claim→ claimed ─start→ running ─result→ verifying ─验收�
 10. **登记要与事实一致**：启动时发现存档里登记的 `task_types` 或 `isolation_level` 与现在不一致（升级带来了新执行器、改了配置、主机装上或丢了沙箱条件）→ 重新注册；没有票据就退出等人喂票据。带着过期的登记上岗，要么领不到新类型的任务，要么领到跑不了的任务。
 11. **Actions 作业的日志尽力而为**（§3.14）：每一步的完整输出写成作业日志，文件放在任务目录之外；在产物上传成功之后、`/result` 之前上传。日志写不成、传不上去都不算失败——照常上报作业结论，把情况写进收尾进度的 `job_log` 字段。
 12. **下载只在宿主侧做**（§3.13「uses 步骤」、§3.15）：源码包与动作包都由 Runner 进程在沙箱之外下载、解包，再经任务目录交给作业。强隔离的沙箱没有网络，不得为了让作业联网而放宽沙箱。动作地址来自工作流，只能按 §3.13 写明的规则拼出来、校验过才能访问。
-13. **登记带上协议版本**（§3.1，协议 1.1）：注册请求带 `protocol_version`；保存的登记信息是旧版本的 Runner 留下的就重新注册，让控制面知道这个工位现在讲 1.1。
-14. **带任务的心跳要密**（§3.4，协议 1.1）：任务运行期间带 `task_id` 的心跳间隔不超过 10 秒（控制面给了更短的间隔就按控制面的来）；空闲时的工位心跳不受影响。
-15. **交还工位后停手**（§3.22，协议 1.1）：向人提问、交还工位成功之后，当前这一步跑完就不再执行后面的步骤，不回写结果，释放并发占用、清理任务目录；之后的 409 不按租约丢失处理。
-16. **续做的准备先于第一步**（§3.20、§3.21，协议 1.1）：把 `resume` 与子任务的产物取回任务目录；取不回来或 `resume` 不合法时一步都不执行，按基础设施错误上报。
-17. **步骤用受限令牌**（§3.16，协议 1.1）：`ci.job` 的步骤拿到的任务令牌只能调 `ctx`、`report` 与 `task_api` 里列出的任务树请求，换不到凭证明文。
-18. **直连取源码只在宿主侧做，取不到按规则退回**（§3.23，协议次版本 1.2）：认领应答要求直连（`source.mode = direct`）时，Runner 在沙箱之外直接向托管平台取——只用 https、请求不带凭据头、跳转不离开同一个主机名、归档先落在任务目录之外核对过再解包；取不到时按 §3.23 的规则决定是退回控制面转发（`fallback = relay`）还是按基础设施错误上报（`fallback = none`），平台回 404 / 410 则这一步失败、不退回。
-19. **换来的下载地址是机密，结果里如实写明源码怎么取的**（§3.23，协议次版本 1.2）：`source-ticket` 换来的地址只留在进程内存，进日志脱敏表，不写任务目录、日志、产物，不进命令行参数；`/result` 带 `source`，原因文字里不带地址与凭据。
-20. **协议 1.3 的任务级凭据与身份通道**（§3.24）：讲 1.3 的 Runner 任务级请求带 `task_credential`，认领、心跳、续期仍带 `worker_token`；用任务级凭据发出的请求被拒（401 / 409）时停下任务，不清除工位身份、不重新注册；在工位应用里运行时，工位令牌经 3 号描述符的身份通道存取，不写文件。
-21. **读写任务目录以任务目录为根**（12-12）：任务目录对作业可写，作业可以在里面放符号链接。Runner 进程在宿主侧读写任务目录里的文件（步骤脚本、文件命令文件、`GITHUB_*` 文件、动作清单、问题匹配器文件、产物与结果文件、下载落位、解包）时，路径上指向任务目录之外的符号链接一律不跟随：遇到这样的位置按作业的失败处理（不计入基础设施错误），说明里只写任务目录里的相对路径。Runner 只跟随目标写成相对路径的链接：目标写成绝对路径的链接，按指向任务目录之外处理。任务号只允许字母、数字、下划线与连字符；写法不对的认领应答不开始任务，按基础设施错误上报，说明里不回显任务号。
-
-## 6. 与技术方案的差异
-
-| 技术方案 | 本协议 | 原因 |
-|---|---|---|
-| 认领请求只带能力与槽位 | 增加 `isolation_level` | ADR-004 三级隔离匹配 |
-| 进度上报 `/report` 带 `stage`、`state_digest` | 简化为 `progress` + `checkpoint_ref` | 检查点跨工位迁移留到 M1 |
-| 新增 `PUT .../artifact` | 原方案产物引用由工位自填 | 产物必须落在控制面可校验的存储里，验收器才读得到 |
-| 新增 `POST .../fail` | 原方案失败混在 result 里 | 失败要走退避重排，与「待验收」是两条路 |
-| 工位令牌长期驻留 | 24h 有效期、注册即换发；到期前可续期（§3.12），续期链有上限（缺省 30 天，可配） | 缩短泄露窗口；到期的一次票据是对工位的重新背书 |
-| 审批只有人工审批 | 疑似注入自动拒绝 | SEC-9.5 的控制面侧兜底 |
+13. **登记带上协议版本**（§3.1）：注册请求带 `protocol_version`；保存的登记信息里记的协议版本与现在讲的不一致时重新注册，让控制面知道这个工位现在讲的版本。
+14. **带任务的心跳要密**（§3.4）：任务运行期间带 `task_id` 的心跳间隔不超过 10 秒（控制面给了更短的间隔就按控制面的来）；空闲时的工位心跳不受影响。
+15. **交还工位后停手**（§3.22）：向人提问、交还工位成功之后，当前这一步跑完就不再执行后面的步骤，不回写结果，释放并发占用、清理任务目录；之后的 409 不按租约丢失处理。
+16. **续做的准备先于第一步**（§3.20、§3.21）：把 `resume` 与子任务的产物取回任务目录；取不回来或 `resume` 不合法时一步都不执行，按基础设施错误上报。
+17. **步骤用受限令牌**（§3.16）：`ci.job` 的步骤拿到的任务令牌只能调 `ctx`、`report` 与 `task_api` 里列出的任务树请求，换不到凭证明文。
+18. **直连取源码只在宿主侧做，取不到按规则退回**（§3.23）：认领应答要求直连（`source.mode = direct`）时，Runner 在沙箱之外直接向托管平台取——只用 https、请求不带凭据头、跳转不离开同一个主机名、归档先落在任务目录之外核对过再解包；取不到时按 §3.23 的规则决定是退回控制面转发（`fallback = relay`）还是按基础设施错误上报（`fallback = none`），平台回 404 / 410 则这一步失败、不退回。
+19. **换来的下载地址是机密，结果里如实写明源码怎么取的**（§3.23）：`source-ticket` 换来的地址只留在进程内存，进日志脱敏表，不写任务目录、日志、产物，不进命令行参数；`/result` 带 `source`，原因文字里不带地址与凭据。
+20. **任务级凭据与身份通道**（§3.24）：讲 1.3 的 Runner 任务级请求带 `task_credential`，认领、心跳、续期仍带 `worker_token`；用任务级凭据发出的请求被拒（401 / 409）时停下任务，不清除工位身份、不重新注册；在工位应用里运行时，工位令牌经 3 号描述符的身份通道存取，不写文件。
+21. **读写任务目录以任务目录为根**：任务目录对作业可写，作业可以在里面放符号链接。Runner 进程在宿主侧读写任务目录里的文件（步骤脚本、文件命令文件、`GITHUB_*` 文件、动作清单、问题匹配器文件、产物与结果文件、下载落位、解包）时，路径上指向任务目录之外的符号链接一律不跟随：遇到这样的位置按作业的失败处理（不计入基础设施错误），说明里只写任务目录里的相对路径。Runner 只跟随目标写成相对路径的链接：目标写成绝对路径的链接，按指向任务目录之外处理。任务号只允许字母、数字、下划线与连字符；写法不对的认领应答不开始任务，按基础设施错误上报，说明里不回显任务号。
+22. **清理不掉就暂停接任务**（§3.25）：任务结束时任务目录没删掉，先补权限再快速重试（等待 1、2、4 秒，共约 7 秒；工位关停、租约丢失、任务被取消时不重试）；仍然删不掉时结果照常上报，收尾进度如实写 `cleaned: false` 与 `clean_error`，工位进入「清理未完成」——不认领新任务，工位级心跳带 `cleaning: true`、`available: false`；之后每隔一段时间（缺省 30 秒）再清一次，清干净了就恢复认领；再清 3 轮仍然删不掉的目录改名挪到一边（`leftover-` 开头），工位同样恢复认领，挪到一边的目录留在盘上等人工删除。启动清扫（只在 Linux 的构建上进行）删不掉的遗留目录同样处理。工位级心跳带 `runner_version` 与 `cleaning`（§3.4）；登记时的 `protocol_version` 报 `"1.3"`。

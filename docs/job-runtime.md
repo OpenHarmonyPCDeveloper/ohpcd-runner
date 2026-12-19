@@ -11,7 +11,7 @@ This document is for people who write workflow commands. It covers what a job ge
 | Task directory | `<work-root>/task-<task ID>` with the `workspace` backend. With the bwrap backend the task process sees only `/work` inside the sandbox. The `cwd` and `working-directory` of a step can only be relative paths inside the task directory |
 | Outside the task directory | The task process does not see the state directory of the worker or the files of the Runner itself. In the sandbox of a `strong` worker only `/work` and `/tmp` (tmpfs) are writable, and there is no network |
 | File descriptor 3 | With the bwrap backend the task process sees one more open descriptor (number 3). The Runner uses it to confirm that the sandbox has started; the job does not need to handle it |
-| Cleanup | When the task ends, whether it succeeded or failed, the task directory and the auxiliary directory are removed and the processes left by the task are stopped |
+| Cleanup | When the task ends, whether it succeeded or failed, the task directory and the auxiliary directory are removed and the processes left by the task are stopped. When a directory cannot be removed, the runner restores the permissions of the directories inside it (a job can make a directory that even the owner cannot read), removes it again and retries a few times (7 seconds of waiting in total); the outcome of the task is not affected by this. When it still cannot be removed, the worker stops taking new tasks and tries again every 30 seconds. A directory that is still there after three of these rounds is renamed (`leftover-…`) and the worker takes tasks again; the renamed directory stays on the disk until someone removes it. These rules apply to tasks of the control plane; with GitHub as the task source the directory is removed once, and a warning is logged when that fails |
 | `.home/`, `tmp/` | `HOME` and `TMPDIR` of the task with the `workspace` backend. With `--task-home`, directories below it are used instead |
 | `.ohpcd-ci/steps/` | Step scripts written by `ci.actions` |
 | `.ohpcd-ci/file-commands/` | The four file command files of `ci.actions`, one set per step: `set_env_<number>`, `set_output_<number>`, `add_path_<number>`, `step_summary_<number>` |
@@ -54,7 +54,7 @@ The environment of a task process starts from nothing and does not inherit the v
 | `GITHUB_ENV`, `GITHUB_OUTPUT`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY` | The absolute paths of the four file command files of this step |
 | `GITHUB_EVENT_PATH` | The absolute path of `.ohpcd-ci/event.json`. Not set when the job has no event |
 | `GITHUB_WORKSPACE` | The absolute path of the working directory |
-| `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME` | `Linux`, `Windows` or `macOS`; `X64`, `ARM64`, `ARM` or `X86`; the hostname the worker registered with |
+| `RUNNER_OS`, `RUNNER_ARCH`, `RUNNER_NAME` | `Linux`, `Windows`, `macOS` or `HarmonyOS` (the build for HarmonyOS PCs reports `HarmonyOS`); `X64`, `ARM64`, `ARM` or `X86`; the hostname the worker registered with |
 | `RUNNER_ENVIRONMENT`, `RUNNER_TEMP` | `self-hosted`; `.ohpcd-ci/tmp` |
 | `GITHUB_EVENT_NAME`, `GITHUB_JOB`, `GITHUB_REF`, `GITHUB_REF_NAME`, `GITHUB_REF_TYPE`, `GITHUB_REF_PROTECTED`, `GITHUB_SHA` | Taken from the field of the same name in the `github` context. Not set when the context does not have it |
 | `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_ID`, `GITHUB_REPOSITORY_OWNER`, `GITHUB_REPOSITORY_OWNER_ID`, `GITHUB_RUN_ID`, `GITHUB_RUN_NUMBER`, `GITHUB_RUN_ATTEMPT` | Same as above |

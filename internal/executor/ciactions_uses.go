@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -154,7 +154,7 @@ func dockerUnsupported(at, uses string) string {
 
 // checkoutInputs 是 actions/checkout 的全部输入名（取自它的 action.yml）：不在这个表里的键是写错了。
 // 各个输入怎么处理见 checkoutProblem。「只能取本任务的仓库」是工位的能力边界：源码由控制面经任务级接口给出
-// （PROTOCOL §3.15），工位不持有令牌、也没有 git——所以凡是要求别的东西的输入，给了就按本阶段不执行报告。
+// （PROTOCOL §3.15），工位不持有令牌、也没有 git——所以凡是要求别的东西的输入，给了就按不执行的写法报告。
 var checkoutInputs = map[string]bool{
 	"repository": true, "ref": true, "path": true, "clean": true, "show-progress": true, "ssh-strict": true,
 	"fetch-depth": true, "fetch-tags": true, "filter": true, "sparse-checkout": true, "sparse-checkout-cone-mode": true,

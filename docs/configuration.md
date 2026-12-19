@@ -24,7 +24,7 @@ Settings without a range in the "Range and notes" column are not validated again
 |---|---|---|---|
 | `--url` | `OHPCD_RUNNER_URL` | None | Required by `run` and `register`. Written as `http(s)://host[:port]`; a trailing `/` is removed. It must not carry a user name and a password; one that does is a configuration error |
 | `--allow-insecure-http` | `OHPCD_RUNNER_ALLOW_INSECURE_HTTP` | Off | Only `1`. When the control plane host is neither `localhost` nor a loopback address and `http` is used, the absence of this setting is a configuration error; with it the Runner starts as usual and logs a warning |
-| `--ticket-file` | `OHPCD_RUNNER_TICKET_FILE` | None | Path of the one-time ticket file. Deleted once registration succeeds |
+| `--ticket-file` | `OHPCD_RUNNER_TICKET_FILE` | None | Path of the one-time ticket file. The Runner reads it only when it is a regular file (a symbolic link is not followed) of at most 4 KiB whose permissions give nothing to group or others; otherwise it asks for a new ticket (exit code 5). Deleted once registration succeeds |
 | None | `OHPCD_RUNNER_TICKET` | None | The ticket itself. Either this or the ticket file |
 | `--state-dir` | `OHPCD_RUNNER_STATE_DIR` | `/var/lib/ohpcd-runner` | Must not be empty. The Runner creates it with mode `0700` |
 | `--work-root` | `OHPCD_RUNNER_WORK_ROOT` | `<state directory>/work` | The Runner creates it with mode `0700`. A directory that already exists with wider permissions is tightened to `0700` at startup on Linux, and the Runner does not start when that fails |

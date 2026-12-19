@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -42,7 +42,7 @@ func NewExternal(taskType, command string, timeout time.Duration) *External {
 
 func (e *External) Type() string { return e.taskType }
 
-// FullTokenAccess 实现 FullTokenAccess：外部执行器的处理程序是工位应用自带的，回环令牌的权限与从前一样（完整）。
+// FullTokenAccess 实现 FullTokenAccess：外部执行器的处理程序是工位应用自带的，回环令牌是完整的。
 func (e *External) FullTokenAccess() bool { return true }
 
 const (

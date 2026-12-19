@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -225,7 +225,7 @@ func TestCIJobStepsGetTaskAPIOnlyWithTaskProtocol(t *testing.T) {
 	}
 }
 
-// treeAPIAll 是本版 task_api 的四项。
+// treeAPIAll 是 task_api 的四项。
 var treeAPIAll = []string{"delegate", "ask", "return", protocol.TreeAPIRequestApproval}
 
 func TestCIJobStepRequestApprovalNotRequiredContinues(t *testing.T) {

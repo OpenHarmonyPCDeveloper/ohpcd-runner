@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -30,7 +30,7 @@ func TestRegisterCarriesProtocolVersion(t *testing.T) {
 		t.Fatalf("注册次数 = %d，want 1", len(regs))
 	}
 	reg := regs[0]
-	// protocol_version 是新字段：值是字符串 "1.3"（不是 "runner-protocol/1.3"）；version 仍是二进制版本，含义不变
+	// protocol_version 的值是字符串 "1.3"（不是 "runner-protocol/1.3"）；version 是二进制版本
 	if reg.ProtocolVersion != protocol.ProtocolVersion13 {
 		t.Errorf("注册请求应带 protocol_version=%s：%+v", protocol.ProtocolVersion13, reg)
 	}

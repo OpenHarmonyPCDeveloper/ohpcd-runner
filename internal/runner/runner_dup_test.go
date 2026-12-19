@@ -1,10 +1,10 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package runner
 
-// 同一个任务号并发执行（审计报告「待确认」第 1 条）：控制面把一个本工位正在执行的任务又发了一遍（它那边的记录落后了，
+// 同一个任务号并发执行：控制面把一个本工位正在执行的任务又发了一遍（它那边的记录落后了，
 // 或者上一次认领的应答没能送达）时，不开始第二个——两个执行体会写同一个任务目录、抢同一份结果。这一次记一条告警、
 // 发一条 duplicate_task 事件、让出租位；任务等租约到期由控制面收回。
 

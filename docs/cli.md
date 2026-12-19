@@ -45,7 +45,7 @@ This document covers every subcommand, flag, standard output and exit code of th
 |---|---|---|---|---|
 | `--url <address>` | Common | `OHPCD_RUNNER_URL` | Empty | Base URL of the control plane. Required by `run` and `register`, written as `http(s)://host[:port]`. It must not carry a user name and a password; one that does is a configuration error |
 | `--allow-insecure-http` | Common | `OHPCD_RUNNER_ALLOW_INSECURE_HTTP=1` | Off | Allows plain `http` to a control plane that is not on the local host, and logs a warning at startup |
-| `--ticket-file <path>` | Common | `OHPCD_RUNNER_TICKET_FILE` | Empty | One-time ticket file. Deleted once registration succeeds |
+| `--ticket-file <path>` | Common | `OHPCD_RUNNER_TICKET_FILE` | Empty | One-time ticket file. Deleted once registration succeeds. It must be a regular file of at most 4 KiB, and on Unix-like systems it must not be readable or writable by group or others (mode `0600`, for example). Anything else is treated as a missing ticket: the Runner asks for a new ticket and exits with code `5` |
 | `--state-dir <path>` | Common | `OHPCD_RUNNER_STATE_DIR` | `/var/lib/ohpcd-runner` | State directory: identity file, host id |
 | `--work-root <path>` | Common | `OHPCD_RUNNER_WORK_ROOT` | Empty (that is, `<state directory>/work`) | Root of the one-off directory that each task gets. A relative path is made absolute against the current directory of the runner at startup |
 | `--hostname <name>` | Common | `OHPCD_RUNNER_HOSTNAME` | Empty (that is, `<prefix>-<stable id>`) | Hostname used for registration |
@@ -88,7 +88,7 @@ The `github` subcommands have their own set of flags:
 | `--repo <address>` | `github register` | None | None (required) | Address of the repository, written as `https://github.com/<owner>/<repository>`. Only `github.com` is supported |
 | `--name <name>` | `github register` | None | None (required) | Name of the runner: letters, digits, `_` and `-`. It must be unique in the repository |
 | `--labels <label,label>` | `github register` | None | None | Labels in addition to `self-hosted`, the system label and the architecture label. A workflow selects the runner by them with `runs-on` |
-| `--os-label <label>` | `github register` | None | `Linux`, `macOS` or `Windows`, by the platform | System label |
+| `--os-label <label>` | `github register` | None | `Linux`, `macOS` or `Windows`, by the platform; `HarmonyOS` for the build for HarmonyOS PCs | System label |
 | `--arch-label <label>` | `github register` | None | `X64`, `X86`, `ARM64` or `ARM`, by the platform | Architecture label |
 | `--token-file <path>` | `github register` | None | None (required) | File with the registration token: a regular file of at most 4096 bytes with mode `0600`, holding the token on one line. Deleted once the registration succeeds |
 | `--state-dir <path>` | `github register`, `github run`, `github forget` | `OHPCD_RUNNER_STATE_DIR` | `/var/lib/ohpcd-runner` | State directory. `github.json` is written to it or read from it |
@@ -114,7 +114,10 @@ One JSON object per line. The fields shared by all events are `event` and `at`.
 | `ready` | The worker can claim tasks | `worker_id` |
 | `token_renewed` | The worker token has been renewed | `expires_at` |
 | `task_started` | A task has started | `task_id`, `task_type` |
-| `task_finished` | A task has ended | `task_id`, `task_type`, `outcome`, `is_infra`, `error`, `conclusion` |
+| `task_finished` | A task has ended | `task_id`, `task_type`, `outcome`, `is_infra`, `error`, `conclusion`, `cleaned`, `clean_error` |
+| `cleanup_pending` | A directory of a task could not be removed; the worker takes no new tasks until it is removed or set aside | `task_id`, `path`, `clean_error` |
+| `cleanup_set_aside` | A directory that could not be removed in three more rounds has been renamed, and the worker takes tasks again. The renamed directory stays on the disk until someone removes it | `task_id`, `path`, `moved_to`, `clean_error` |
+| `cleanup_finished` | No directory that could not be removed is left on the list of the Runner; the worker takes tasks again | `duration_ms` |
 | `auth_lost` | The control plane has rejected the worker token | `error` |
 | `stopped` | The main loop has stopped | `error` (present when the drain times out, with the value `排空超时`) |
 | `seal_unavailable` | A job step could not run under the syscall filter | `task_id`, `step`, `reason` |
@@ -123,7 +126,7 @@ One JSON object per line. The fields shared by all events are `event` and `at`.
 | `duplicate_task` | The control plane has sent a task that is already running again; the Runner did not run it twice | `task_id`, `task_type`, `error` |
 | `identity_channel_closed` | The identity channel is closed | — |
 
-The `outcome` of `task_finished` is `reported`, `failed`, `lease_lost`, `unreported` or `handed_back`. It says how the task ended; whether the job succeeded is in `conclusion`. `seal_unavailable` and `identity_channel_closed` are written to standard output without `--events` as well.
+The `outcome` of `task_finished` is `reported`, `failed`, `lease_lost`, `unreported` or `handed_back`. It says how the task ended; whether the job succeeded is in `conclusion`. `seal_unavailable`, `identity_channel_closed`, `cleanup_pending`, `cleanup_set_aside` and `cleanup_finished` are written to standard output without `--events` as well.
 
 `task_started` also carries what is known about the task: `job_name`, `source` (`control_plane` or `github`), `repository`, `workflow`, `ref`, `sha`, `run_id`, `run_number`, `run_attempt`, `event_name`, `run_url` (the page of the run; with the GitHub task source when the repository URL and the run number are known) and `steps_total`. A field that the task source does not give is left out.
 
@@ -140,6 +143,8 @@ Hosts ignore events and fields that they do not know.
 
 `duplicate_task`: the control plane sends a task again while the same task ID is already running. The Runner does not start a second execution. It emits this event and logs a warning, sends no heartbeat for this claim, claims again after one poll interval, and leaves the task to be reclaimed by the control plane when the lease expires.
 
+`cleaned` in `task_finished` says whether a directory of the task has been left on the worker. When the task directory cannot be removed, the Runner restores the permissions of the directories inside it and retries a few times (7 seconds of waiting in total); the outcome of the task is not affected by this. When the directory still cannot be removed, `cleaned` is `false` and `clean_error` gives the reason, and the Runner writes `cleanup_pending` (`task_id` is present only for a task; for a directory left behind by an earlier run it is left out). From then on the worker claims no new tasks, its heartbeats carry `cleaning: true` and `available: false`, and it tries to remove the directory again every 30 seconds. A directory that is still there after three of these rounds is renamed — its new name starts with `leftover-` — and the Runner writes `cleanup_set_aside`; the renamed directory stays on the disk until someone removes it. When no such directory is left on its list, the Runner writes `cleanup_finished` and claims tasks again. The paths and the error are in `runner.log` as well, with the values held by the redaction table masked. With the GitHub task source the directory is removed once; when that fails only a warning is logged, and none of the three `cleanup_*` events is written.
+
 `github run --events` writes the same shape; `worker_id` is the name of the runner in the saved registration. It uses `ready` (connected to GitHub for the first time), `task_started`, `task_finished`, `seal_unavailable` and `stopped` from the table above, and two more:
 
 | `event` | Meaning | Other fields |
@@ -147,7 +152,7 @@ Hosts ignore events and fields that they do not know.
 | `github_unreachable` | Creating the session failed, or fetching a message failed. One line per error | `error` (which step failed and why), `attempts` (the number of errors in a row up to that moment) |
 | `github_reachable` | GitHub is reachable again after an outage | `attempts` (the number of errors in that outage), `failed_for` |
 
-For a GitHub job, `task_started` and `task_finished` also carry `job_name` (the job name shown on GitHub), and `task_type` is `ci.actions`; `task_started` carries the other fields listed above as well. The `outcome` of `task_finished` is `reported` or `unreported`. `conclusion` uses the wording of GitHub, and only four values occur at the level of a job: `succeeded`, `failed`, `canceled` and `abandoned` (the lease of the job was lost and the result was reported as abandoned). `succeededWithIssues` and `skipped` occur in step results only. `registered`, `token_renewed`, `auth_lost`, `control_unreachable`, `control_reachable`, `duplicate_task` and `identity_channel_closed` appear only with the control plane as the task source.
+For a GitHub job, `task_started` and `task_finished` also carry `job_name` (the job name shown on GitHub), and `task_type` is `ci.actions`; `task_started` carries the other fields listed above as well. The `outcome` of `task_finished` is `reported` or `unreported`. `conclusion` uses the wording of GitHub, and only four values occur at the level of a job: `succeeded`, `failed`, `canceled` and `abandoned` (the lease of the job was lost and the result was reported as abandoned). `succeededWithIssues` and `skipped` occur in step results only. `registered`, `token_renewed`, `auth_lost`, `control_unreachable`, `control_reachable`, `duplicate_task` and `identity_channel_closed` appear only with the control plane as the task source. `task_finished` does not carry `cleaned` here, and `cleanup_pending` and `cleanup_finished` are not written: when a job ends, the Runner removes the task directory once and only logs a warning when it could not be removed.
 
 ### Live transcripts
 

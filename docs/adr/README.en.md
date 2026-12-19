@@ -14,11 +14,10 @@ A few trade-offs of the protocol and the Runner are recorded here. Each record s
 | ADR-006 | Worker groups: the group is an attribute of the worker in the database, and the control plane filters by group when a task is claimed | 2026-12-08 |
 | ADR-007 | GitHub task source: the runner connects to a repository as a self-hosted GitHub runner | 2026-12-13 |
 
-Three things to know when reading:
+Notes for reading:
 
-- "technical design", "PRD" and "P1-SPEC" in the records refer to the internal planning documents from development. They are not released with this repository. For the protocol, [`protocol/PROTOCOL.md`](../../protocol/PROTOCOL.md) is authoritative; an English translation is at [`protocol/PROTOCOL.en.md`](../../protocol/PROTOCOL.en.md).
-- "Migration 0xx" in the records is the migration number of the control plane database. Where Python modules are mentioned, the text describes the implementation of the control plane at that time.
-- The records were written during development and keep the names used at that time. "ECS", "Merge", "Phase", "P0", "P1-1", "AC-M0-x", "M1", "SEC-9.5", "white paper", "overall assessment report" and the like refer to the control plane, milestones and review rounds. The related documents are not released with this repository.
+- For the protocol, [`protocol/PROTOCOL.md`](../../protocol/PROTOCOL.md) is authoritative; an English translation is at [`protocol/PROTOCOL.en.md`](../../protocol/PROTOCOL.en.md).
+- Each record describes the situation at the time of its decision. Where a record differs from the implementation, [`protocol/PROTOCOL.md`](../../protocol/PROTOCOL.md) and the source code are authoritative.
 
 New design records continue the numbering and are placed in this directory, with the file name in the form "number-short title".
 

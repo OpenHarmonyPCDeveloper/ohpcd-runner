@@ -1,15 +1,15 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package protocol
 
-// 协议次版本 1.2 新增的常量与类型（规格：protocol/PROTOCOL.md §3.23「源码直连」）。只增加不修改：
-// 1.0 / 1.1 的类型、字段名与取值都不变；新字段一律有才带（指针 + omitempty），不讲 1.2 的控制面照常工作。
+// 协议 1.2 的常量与类型（protocol/PROTOCOL.md §3.23「源码直连」）。与 1.0 / 1.1 兼容：
+// 1.0 / 1.1 的类型、字段名与取值都保留；1.2 的字段一律有才带（指针 + omitempty），不讲 1.2 的控制面照常工作。
 //
-// 协议版本号常量（ProtocolVersion11，注册请求里的 "1.1"）在这里**没有改**：版本号要等控制面在登记时接受 1.2 的
-// 同一次提交里再改成 "1.2"，免得出现「工位已经报 1.2、控制面还不认」的窗口。认领应答里没有 source 字段时，
-// 这一版 Runner 的行为与 1.1 完全一样，所以带着 1.1 的版本号先发布是安全的。
+// 这里不带版本号常量：注册请求里报的协议版本只有一处（protocol13.go 的 ProtocolVersion13），要与控制面登记时接受它的
+// 同一次改动一起换值，免得出现「工位已经报了新版本、控制面还不认」的窗口。认领应答里没有 source 字段时，
+// Runner 与不讲源码直连的控制面照常工作。
 //
 // 这个包被控制面的 Go 模块复用，所以这里只加不减：已有的标识符一个都不动。
 
@@ -20,8 +20,8 @@ import "encoding/json"
 const (
 	// SourceMode：这个任务的源码怎么取（认领应答 source.mode 与结果上报 source.mode 共用）。
 	SourceModeDirect = "direct" // 工位直接向代码托管平台取
-	// SourceModeRelay：经控制面转发（与从前一样）。
-	SourceModeRelay = "relay" // 经控制面转发（与从前一样）
+	// SourceModeRelay：经控制面转发（与认领应答里没有 source 时一样）。
+	SourceModeRelay = "relay" // 经控制面转发（同没有 source 字段时）
 )
 
 const (
@@ -49,7 +49,7 @@ func FallbackAllowed(fallback string) bool { return fallback != SourceFallbackNo
 // Source 是认领应答顶层的 source（§3.23，可选，与 grants 并列）：控制面要工位直接向代码托管平台取源码时才有。
 // URL 只在不需要凭据时出现（公开仓库）；私有仓库的限时下载地址到取源码那一步再经 SourceTicket 换取。
 //
-// 写坏了（不是对象、mode 不是字符串之类）不会让认领失败：按没有处理，照旧经控制面转发，原因见 Problem。
+// 写坏了（不是对象、mode 不是字符串之类）不会让认领失败：按没有处理，经控制面转发，原因见 Problem。
 type Source struct {
 	lenient
 	// Mode 取 direct / relay；整个字段不出现时按 relay 理解。
@@ -64,8 +64,8 @@ type Source struct {
 	Fallback string `json:"fallback,omitempty"`
 }
 
-// UnmarshalJSON 解不动时把字段清成零值并记下原因，不返回错误：写坏的 source 按没有处理（照旧经控制面转发）。
-// 认领应答里的新字段写坏了，不该让工位连认领都做不成——那会把工位卡在退避里，别的任务也领不到。
+// UnmarshalJSON 解不动时把字段清成零值并记下原因，不返回错误：写坏的 source 按没有处理（经控制面转发）。
+// 认领应答里的 source 写坏了，不该让工位连认领都做不成——那会把工位卡在退避里，别的任务也领不到。
 func (s *Source) UnmarshalJSON(b []byte) error {
 	type plain Source
 	var p plain

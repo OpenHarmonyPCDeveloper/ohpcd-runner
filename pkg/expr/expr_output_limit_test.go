@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -16,11 +16,11 @@ import (
 /* ───────── 结果长度的上限 ─────────
  *
  * 表达式产生的字符串至多 MaxOutput 字节。产生字符串的运算只有四处：format、join、toJSON、字符串模板，
- * 每一处都是拼之前或边拼边判断，不会先拼出超长的文本再量。审计复现用例是嵌套的 format('{0}{0}{0}{0}', …)：
- * 一层放大四倍，第 8 层 512 KiB，第 10 层 8 MiB（修复前 257 个字符的模板照样渲染得出 8 MiB）。
+ * 每一处都是拼之前或边拼边判断，不会先拼出超长的文本再量。典型的放大写法是嵌套的 format('{0}{0}{0}{0}', …)：
+ * 一层放大四倍，第 8 层 512 KiB，第 10 层 8 MiB（257 个字符的模板就能放大到 8 MiB）。
  */
 
-// nestedFormat 是审计用例的写法：depth 层 format('{0}{0}{0}{0}', …)，最里面是 'abcdefgh'。
+// nestedFormat 是嵌套放大的写法：depth 层 format('{0}{0}{0}{0}', …)，最里面是 'abcdefgh'。
 func nestedFormat(depth int) string {
 	src := "'abcdefgh'"
 	for range depth {
@@ -94,7 +94,7 @@ func TestUnitFormatOutputLimit(t *testing.T) {
 	if want := "format 的结果太长了（上限 1048576 字节）"; e == nil || e.Msg != want {
 		t.Errorf("说明里写明是哪个结果、上限多少：得到 %v", e)
 	}
-	// 第 10 层（审计用例的规模）：修复前拼出 8 MiB；现在到了上限就停。只给宽松的时间上限，慢机器上也不该误报
+	// 第 10 层：结果会有 8 MiB，到了上限就停。只给宽松的时间上限，慢机器上也不该误报
 	start := time.Now()
 	if e := evalErr(nestedFormat(10), nil, noRoots(okStatus)); e == nil || e.Code != CodeArgument {
 		t.Errorf("第 10 层：期望 argument 错误，得到 %v", e)
@@ -135,7 +135,7 @@ func TestUnitFormatArgumentEvaluatedOnce(t *testing.T) {
 		return "deadbeef", nil
 	})
 	opt := EvalOptions{Status: okStatus, HashFiles: host}
-	// 最里面是 hashFiles 的 8 层嵌套（结果 512 KiB，在上限之内）：修复前它被重新求值 4 的 8 次方（65536）次
+	// 最里面是 hashFiles 的 8 层嵌套（结果 512 KiB，在上限之内）：同一个参数被引用 4 的 8 次方（65536）次，只求值一次
 	nested := "hashFiles('x')"
 	for range 8 {
 		nested = "format('{0}{0}{0}{0}', " + nested + ")"
@@ -200,7 +200,7 @@ func TestUnitTemplateOutputLimit(t *testing.T) {
 	if e := evalTemplateErr("${{ a.s }}${{ a.s }}${{ hashFiles('x') }}", ctx, opt); e == nil || e.Code != CodeArgument || calls != 0 {
 		t.Errorf("超限的片段之后不该再求值：得到 %v，hashFiles 被调用 %d 次", e, calls)
 	}
-	// 很多片段、每个都很大：第二个片段就超限，不会先把 64 个片段都渲染出来（修复前是 64 MiB）
+	// 很多片段、每个都很大：第二个片段就超限，不会先把 64 个片段都渲染出来（都渲染出来是 64 MiB）
 	start := time.Now()
 	many := strings.Repeat("${{ a.s }}", 64)
 	if e := evalTemplateErr(many, ctx, opt); e == nil || e.Code != CodeArgument {
@@ -253,7 +253,7 @@ func TestUnitJoinOutputLimit(t *testing.T) {
 	// 分隔符是表达式自己放大出来的（嵌套的 format）、元素很多：一样受上限约束
 	selfMade := "join(fromJSON('[" + strings.Repeat("0,", 63) + "0]'), format('{0}{0}{0}{0}', '" + strings.Repeat("x", 9000) + "'))"
 	wantTooLong(t, "join 的结果", evalErr(selfMade, nil, noRoots(okStatus)))
-	// 放大：65536 个元素、1 MiB 的分隔符。修复前要拼出 64 GiB（进程会被内存不足终止）；现在算到第二个元素就停
+	// 放大：65536 个元素、1 MiB 的分隔符。真拼出来是 64 GiB（进程会被内存不足终止）；算到第二个元素就停
 	big["sep"] = strings.Repeat("s", MaxOutput)
 	src = "join(fromJSON(format('[{0}]', " + manyZeros(16) + ")), a.sep)"
 	var e *Error
@@ -291,7 +291,7 @@ func TestUnitToJSONOutputLimit(t *testing.T) {
 		t.Errorf("第 6 层：%d 字节（期望 %d 字节）", len(got), len(want))
 	}
 	wantTooLong(t, "toJSON 的结果", evalErr(nestedToJSON(7, 10000), nil, noRoots(okStatus)))
-	// 第 20 层（修复前是 10 GB）：写着写着就停，期间分配的字节数是上限的常数倍
+	// 第 20 层（结果会有 10 GB）：写着写着就停，期间分配的字节数是上限的常数倍
 	var e *Error
 	start := time.Now()
 	allocated := allocatedWhile(func() { e = evalErr(nestedToJSON(20, 10000), nil, noRoots(okStatus)) })
@@ -342,7 +342,7 @@ func TestUnitToJSONOutputLimit(t *testing.T) {
 }
 
 // 「原样返回的值不查」说的是求值器内部：引用上下文里的值、字面量直接返回，不在每个节点求值之后量长度；
-// 产生字符串的运算（format、join、toJSON、混排的模板）才受上限约束。字符串模板的边界同第一轮：整段是一个表达式、
+// 产生字符串的运算（format、join、toJSON、混排的模板）才受上限约束。字符串模板的边界：整段是一个表达式、
 // 结果是字符串且超过上限时是 argument 错误，数组、对象原样返回。
 func TestUnitEvaluatorDoesNotMeasurePassThrough(t *testing.T) {
 	huge := strings.Repeat("v", 2*MaxOutput)
@@ -369,7 +369,7 @@ func TestUnitEvaluatorDoesNotMeasurePassThrough(t *testing.T) {
 	wantTooLong(t, "format 的结果", evalErr("format('{0}', a.s)", ctx, opt))
 	wantTooLong(t, "join 的结果", evalErr("join(a.list)", ctx, opt))
 	wantTooLong(t, "toJSON 的结果", evalErr("toJSON(a.s)", ctx, opt))
-	// 字符串模板的边界同第一轮：整段是一个表达式而结果是超长的字符串时是 argument 错误；数组、对象原样返回
+	// 字符串模板的边界同上：整段是一个表达式而结果是超长的字符串时是 argument 错误；数组、对象原样返回
 	wantTooLong(t, "表达式的结果", evalTemplateErr("${{ a.s }}", ctx, opt))
 	wantTooLong(t, "字符串模板的结果", evalTemplateErr("${{ a.list[0] }}${{ a.list[0] }}", ctx, opt))
 	if e := evalTemplateErr("${{ a.list }}", ctx, opt); e != nil {
@@ -377,7 +377,7 @@ func TestUnitEvaluatorDoesNotMeasurePassThrough(t *testing.T) {
 	}
 }
 
-// 放大到原先会耗尽内存的规模，每一处产生字符串的运算都是到上限就停：很快返回 argument 错误，
+// 放大到不加上限就会耗尽内存的规模，每一处产生字符串的运算都是到上限就停：很快返回 argument 错误，
 // 期间分配的字节数是上限的常数倍（不会先拼出超长的文本再判断）。只给宽松的时间上限，慢机器上也不该误报。
 func TestUnitOutputLimitStopsEarly(t *testing.T) {
 	big := map[string]any{"s": strings.Repeat("v", MaxOutput), "sep": strings.Repeat("v", MaxOutput)}
@@ -387,15 +387,15 @@ func TestUnitOutputLimitStopsEarly(t *testing.T) {
 		what string
 		run  func() *Error
 	}{
-		// 修复前：第 10 层就是 8 MiB，第 20 层是 8 TiB（8 × 4 的 20 次方）
+		// 不设上限时：第 10 层就是 8 MiB，第 20 层是 8 TiB（8 × 4 的 20 次方）
 		{"format", func() *Error { return evalErr(nestedFormat(20), nil, noRoots(okStatus)) }},
-		// 修复前：65536 个元素 × 1 MiB 的分隔符是 64 GiB
+		// 不设上限时：65536 个元素 × 1 MiB 的分隔符是 64 GiB
 		{"join", func() *Error {
 			return evalErr("join(fromJSON(format('[{0}]', "+manyZeros(16)+")), a.sep)", ctx, opt)
 		}},
-		// 修复前：第 20 层是 10 GB
+		// 不设上限时：第 20 层是 10 GB
 		{"toJSON", func() *Error { return evalErr(nestedToJSON(20, 10000), nil, noRoots(okStatus)) }},
-		// 修复前：64 个片段各 1 MiB，先都渲染出来是 64 MiB
+		// 不设上限时：64 个片段各 1 MiB，先都渲染出来是 64 MiB
 		{"字符串模板", func() *Error {
 			return evalTemplateErr(strings.Repeat("${{ a.s }}", 64), ctx, opt)
 		}},

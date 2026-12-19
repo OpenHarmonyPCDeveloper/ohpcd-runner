@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -215,7 +215,7 @@ func (r *outputRecorder) joined(stream string) string {
 	return strings.Join(out, "")
 }
 
-// RunSpec.Output 是可选的：不传，子进程的两路输出照旧只进各自的尾巴；传了，尾巴照旧，另外按到达顺序多交一份。
+// RunSpec.Output 是可选的：不传，子进程的两路输出只进各自的尾巴；传了，两路输出仍分别进各自的尾巴，另外按到达顺序多交一份。
 func TestRunOptionalMergedOutput(t *testing.T) {
 	skipNoShell(t)
 	b, _ := New(t.TempDir(), "", "auto", Workspace)
@@ -226,7 +226,7 @@ func TestRunOptionalMergedOutput(t *testing.T) {
 	}
 	plain, err := b.Run(context.Background(), dir, spec(nil))
 	if err != nil || plain.Code != 0 || string(plain.Stdout) != "out-1\nout-2" || string(plain.Stderr) != "err-1\n" {
-		t.Fatalf("不传 Output：结果应与从前一样：%+v %v", plain, err)
+		t.Fatalf("不传 Output：两路输出应分别放进结果：%+v %v", plain, err)
 	}
 	rec := &outputRecorder{}
 	merged, err := b.Run(context.Background(), dir, spec(rec))

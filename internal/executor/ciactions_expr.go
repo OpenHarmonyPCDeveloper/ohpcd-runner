@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/isolation"
+	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version"
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/expr"
 )
 
@@ -35,7 +36,7 @@ var (
 	// sensitiveEnvRoots：env 这个根下面第一层的键区分大小写（同 GitHub 在 Linux 工位上的行为；其余根、更深的层都不区分）
 	sensitiveEnvRoots = []string{"env"}
 
-	// hashFilesWhere 是 hashFiles() 能用的位置（说明第 8 节）：都是 Runner 上求值的步骤级字段
+	// hashFilesWhere 是 hashFiles() 能用的位置（PROTOCOL §3.13「表达式」）：都是 Runner 上求值的步骤级字段
 	hashFilesWhere = "hashFiles() 只能用在步骤的 if / env / with / run / name / working-directory / continue-on-error / timeout-minutes 里"
 )
 
@@ -269,7 +270,7 @@ func newActionsRun(c *Context, job *actionsJob, windows bool) (r *actionsRun, pr
 	}
 	if shell := strings.TrimSpace(r.defaultShell); shell != "" {
 		if strings.EqualFold(shell, "cmd") {
-			return r, "defaults.run.shell：cmd shell 本阶段不支持", nil
+			return r, "defaults.run.shell：执行器不支持 cmd shell", nil
 		}
 		if _, ok := shellTemplateFor(shell, windows); !ok {
 			return r, fmt.Sprintf("defaults.run.shell：自定义 shell 必须包含 {0}（脚本路径的位置）：%s", shell), nil
@@ -290,7 +291,7 @@ func newActionsRun(c *Context, job *actionsJob, windows bool) (r *actionsRun, pr
 }
 
 // syncCancel 把取消通道的状态同步到 cancelled：每个步骤开始前、结束后各看一次（取消随时可能到，循环里没有别的时机）。
-// 没有取消通道（Context.Cancelled 为 nil）时 select 永远走 default，cancelled 恒假——行为与从前完全一样。
+// 没有取消通道（Context.Cancelled 为 nil）时 select 永远走 default，cancelled 恒假——作业不会被记成取消。
 func (r *actionsRun) syncCancel() {
 	select {
 	case <-r.c.Cancelled:
@@ -303,7 +304,7 @@ func (r *actionsRun) syncCancel() {
 // 宿主侧的准备（取源码包、下载动作包）也随之中断。盯着的协程在两个出口上都结束：取消通道关上，或者这一步跑完
 // （endStep 取消 stepCtx），所以每一步的那条协程都会退出，不会越积越多。
 // 取消只终止它到来时正在跑的那一步：取消之后才开始的步骤（always() 这类收尾步骤）不接取消通道，照常跑到结束。
-// 没有取消通道时也不建 stepCtx：步骤直接用 c.Ctx，与从前一字不差。
+// 没有取消通道时也不建 stepCtx：步骤直接用 c.Ctx。
 func (r *actionsRun) beginStep() {
 	if r.c.Cancelled == nil || r.cancelled {
 		return
@@ -641,7 +642,7 @@ var githubEnvVars = [][2]string{
 	{"GITHUB_RETENTION_DAYS", "retention_days"},
 }
 
-// gh 取 github 上下文里的一个标量：没有 / null → 不设；旧控制面把 actor 写成 {login: …} 对象的，取 login。
+// gh 取 github 上下文里的一个标量：没有 / null → 不设；值是 {login: …} 这样的对象时（actor 可能这样给），取 login。
 func (r *actionsRun) gh(key string) (string, bool) {
 	v, ok := r.github[key]
 	if !ok || v == nil {
@@ -657,8 +658,12 @@ func (r *actionsRun) gh(key string) (string, bool) {
 	return expr.ToText(v), true
 }
 
-// runnerOS / runnerArch 按 runner 上下文的取值写（鸿蒙工位是 GOOS=linux 的构建，上报 Linux）。
+// runnerOS / runnerArch 按 runner 上下文的取值写。鸿蒙电脑的构建（ohos 标记）如实报 HarmonyOS：
+// 它的内核与工具链是 Linux 的，但工位是鸿蒙工位，不借用 Linux 的名字。
 func runnerOS() string {
+	if version.HarmonyOSBuild {
+		return "HarmonyOS"
+	}
 	switch runtime.GOOS {
 	case "windows":
 		return "Windows"

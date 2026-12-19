@@ -195,7 +195,7 @@ sudo systemctl --user -M ohpcdrunner@ restart ohpcd-runner   # 或等 Restart=al
   （可用 `SIM_RUNNER_USER` / `SIM_STATE_DIR` / `SIM_HOSTNAME` / `RUNNER_BIN` 等环境变量改）。与 strong 工位是另一个用户、另一个目录、另一个单元，互不影响。
 - 服务单元是系统级的 `ohpcd-runner-ohos-sim.service`：它按最低隔离级别运行、不建任务 scope，所以可以带常规的加固选项（与上面的用户单元不同）。
 - 票据由控制面侧签发，写法同 strong 工位，票据的属主写 `ohpcdohossim`，缺省 60 分钟有效。
-- 让它领到任务还有一步在控制面：仓库的最低隔离级别缺省是 `strong`，鸿蒙工位（模拟的也好、真实的也好）自评是 `degraded`，领不到。联调时经
+- 让它领到任务还有一步在控制面：仓库的最低隔离级别缺省是 `strong`，鸿蒙工位（模拟的也好、真实的也好）自评是 `degraded`，领不到。做集成测试时，经
   `PATCH /v1/repo-access/{repo_id}` 把这一个仓库的 `min_isolation_level` 临时调到 `degraded`，跑完调回。
 
 ## 直接接入 GitHub
@@ -226,7 +226,7 @@ ohpcd-runner github run --state-dir /var/lib/ohpcd-runner-github
 
 登记结果保存在状态目录的 `github.json` 里，在这个 runner 被删除之前一直可用，所以 `github run` 不需要令牌。第 2 步之后，仓库的 *Runners* 页面上会列出这个 runner；第 3 步开始运行后，它在那里显示为空闲。
 
-工作流按标签选用这个 runner。不带 `--labels` 时，runner 有 `self-hosted`、所在平台的系统标签（`Linux`、`macOS` 或 `Windows`）与架构标签（`X64`、`ARM64` 等）。带了 `--labels harmonyos` 时，工作流里这样选用它：
+工作流按标签选用这个 runner。不带 `--labels` 时，runner 有 `self-hosted`、所在平台的标签（鸿蒙电脑的构建是 `HarmonyOS`，其余是 `Linux`、`macOS` 或 `Windows`，可用 `--os-label` 改）与架构标签（`X64`、`ARM64` 等）。GitHub 只认 `Linux`、`Windows`、`macOS` 三个名字是系统标签，`HarmonyOS` 按自定义标签登记。带了 `--labels harmonyos` 时，工作流里这样选用它：
 
 ```yaml
 jobs:
@@ -296,14 +296,14 @@ ohpcd-runner netcheck                                               # 不带参�
 
 把二进制当子进程拉起来即可——Linux 服务、容器、桌面应用都一样：
 
-1. **票据**：在控制面一侧签发一枚一次性票据（签发方法见控制面的文档），放进宿主给的文件（0600）。
+1. **票据**：在控制面一侧签发一枚一次性票据（签发方法见控制面的文档），放进宿主给的文件（普通文件、权限 0600、不超过 4 KiB；不是这样的文件 Runner 不读，按需要新票据处理，退出码 `5`）。
 2. **拉起**：`ohpcd-runner run --url <控制面> --state-dir <dir> --work-root <dir>/work --ticket-file <dir>/ticket --log-file <dir>/logs/runner.log --events`
    环境变量从零给（Runner 只需要 PATH；`OHPCD_RUNNER_*` 一个都不要透传）。票据 / 令牌不收命令行裸参数（argv 在 ps 里人人可见）。
    `--url` 的协议：控制面在本机（`127.0.0.0/8`、`::1`、`localhost`）时 `http` 即可；不在本机时必须是 `https`，否则 Runner 以配置错误
    （退出码 `4`）退出，不会往外连。隔离网络里的测试环境确有需要时加 `--allow-insecure-http` 明确放行（启动时打一条警告日志）。
 3. **看护**：退出码 `5` = 要票据（别重启，换票据文件再拉）；其它退出按 5s 起步退避重启；`SIGTERM` 会排空在跑的任务
    （以基础设施错误退回队列，不计次）后再退出，最多等 `--drain`（缺省 30s）。
-4. **令牌自动续期，票据只在续期链到期时才要**：工位令牌 24h 有效，剩余不足服务端的 `renew_before_sec`（现在 6 小时）时 Runner 自己续
+4. **令牌自动续期，票据只在续期链到期时才要**：工位令牌 24h 有效，剩余不足服务端的 `renew_before_sec`（6 小时）时 Runner 自己续
    （`token_renewed` 事件），不需要票据。只有三种情况才要人：令牌已过期（工位停机超过 24h）、被吊销、续期链到期（上限由控制面配置，
    缺省 30 天）——
    此时 Runner 清掉身份：票据文件在就用它重新注册，不在就以退出码 `5` 退出，换一张新票据再拉。身份有效时放的票据不会被消费。
@@ -314,11 +314,11 @@ ohpcd-runner netcheck                                               # 不带参�
 
 ## 打进鸿蒙应用包
 
-鸿蒙电脑上的 Runner 作为应用的内嵌可执行文件，由宿主应用作为子进程拉起：用 `scripts/build.sh ohos --sign` 构建并自签，这个构建的平台默认值是 `os=harmonyos`、能力 `harmonyos,shell`、隔离级别 `degraded`。票据由宿主经文件交给 Runner，工位令牌可以由宿主应用经身份通道（`--identity-fd`）保管。
+鸿蒙电脑上的 Runner 作为应用的内嵌可执行文件，由宿主应用作为子进程拉起：用 `scripts/build.sh ohos --sign` 构建并签名（开发期自签；正式包用证书签名，见[开发指南](development.zh-CN.md)），这个构建的平台默认值是 `os=harmonyos`、能力 `harmonyos,shell`、隔离级别 `degraded`。票据由宿主经文件交给 Runner，工位令牌可以由宿主应用经身份通道（`--identity-fd`）保管。
 
 把二进制放进应用模块（API 24 及以上）：
 
-1. **放置**：已自签的 ELF 放模块的 `libs/arm64-v8a/ohpcd-runner/ohpcd-runner`。
+1. **放置**：已签名的 ELF 放模块的 `libs/arm64-v8a/ohpcd-runner/ohpcd-runner`。
 2. **声明**：`module.json5`
    ```json5
    "compressNativeLibs": false,
@@ -333,13 +333,13 @@ ohpcd-runner netcheck                                               # 不带参�
 4. **拉起**：安装后在 `/data/storage/el1/bundle/libs/arm64/ohpcd-runner/ohpcd-runner`（abi 归一化，无 `-v8a`；
    两个候选路径都探测最稳），由应用的主进程直接启动。bundle 目录只读——状态、日志、任务目录全放应用沙箱。
 
-构建脚本里这一步要**幂等 + 硬停 + 出包后断言**：源码指纹变了才重编（自签每次产出的字节都不同，重编意味着清缓存、全量重打包）；
+构建脚本里这一步要**幂等 + 硬停 + 出包后断言**：源码指纹变了才重编（签名每次产出的字节都不同，重编意味着清缓存、全量重打包）；
 嵌入失败就中止；出包后断言 HAP 里有 runner ELF、`module.json` 已声明，不满足不装机。
 
 ## 日常运维
 
 ```bash
-ohpcd-runner self-check                       # 隔离自评，打印 JSON（不连控制面）
+ohpcd-runner self-check                       # 隔离自评，最后一行是结论；`--json` 打印 JSON，`--url` 另探测控制面
 ohpcd-runner status                           # 身份与配置（不打印令牌）
 journalctl _UID=<uid> _SYSTEMD_USER_UNIT=ohpcd-runner.service -f   # root 看工位用户服务的日志（用户单元没有系统单元名，-u 匹配不上）
 XDG_RUNTIME_DIR=/run/user/<uid> journalctl --user -u ohpcd-runner -f  # 以 ohpcdrunner 身份

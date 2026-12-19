@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -148,7 +148,7 @@ func (e *TaskPathError) Error() string {
 // 再打开，做法相同：先确认任务目录本身是真实目录（Lstat），再按真实路径打开，打开之后核对打开的就是刚才查看的那个目录
 // （查看与打开之间目录被换成链接时，打开的会在别处）。
 //
-// 句柄打开之后任务目录被移走、或者换成了符号链接：不再经它读写（与原先按路径访问时一样），返回 ErrTaskDirMoved。
+// 句柄打开之后任务目录被移走、或者换成了符号链接：不再经它读写，返回 ErrTaskDirMoved。
 // 这一步核对只是为了让任务及时按「任务目录被移走」失败，不是安全上的关口——核对完目录又被移走也不要紧，句柄指向的仍是
 // 当初那个目录。CloseRoot 之后返回 ErrTaskDirClosed。并发调用是安全的，os.Root 也是。
 func (d *TaskDir) Root() (*os.Root, error) {
@@ -533,7 +533,7 @@ type RunSpec struct {
 	Env     []string
 	Timeout time.Duration
 	Stdin   []byte // 给子进程的标准输入（外部执行器用它收任务描述）
-	// Output 是可选的合并输出入口。不传（nil）时行为与没有这个字段时完全一样；传了，子进程的 stdout 与 stderr
+	// Output 是可选的合并输出入口。不传（nil）时不收合并输出；传了，子进程的 stdout 与 stderr
 	// 除了照旧各自进 RunResult 的尾巴之外，还按到达顺序多交一份给它（stream 区分是哪一路）。
 	Output OutputSink
 	// NoSeal：这一次执行不装作业进程的系统调用过滤。外部执行器的处理程序用它——那是宿主集成的程序，不是作业步骤

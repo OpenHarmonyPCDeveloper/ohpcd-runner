@@ -2,13 +2,13 @@
 
 > English translation of [003-lock-worker-row-on-claim.md](003-lock-worker-row-on-claim.md). The Chinese document is the authoritative text; if the two differ, the Chinese one prevails.
 
-- Status: adopted (P0)
+- Status: adopted
 - Date: 2026-11-30
-- Related: technical design §4.2 "Atomic claim: select a task + lock"
+- Related: `protocol/PROTOCOL.md` §3.2 (claim)
 
 ## Context
 
-The claim transaction of technical design §4.2 has four steps:
+The claim transaction has four steps:
 
 1. `WITH candidate AS (SELECT … FOR UPDATE OF t SKIP LOCKED LIMIT 1)` selects the task
 2. `UPDATE tasks … FROM candidate WHERE status = 'queued'` sets the owner (CAS)
@@ -32,7 +32,7 @@ Two concurrent claim requests of the same worker (when the worker starts two gor
 
 This is not necessarily a bug on the worker side (some workers can indeed run tasks concurrently), but **the concurrency limit the platform promises is silently exceeded**, and the capacity constraint of the scheduler stops working.
 
-The `UPDATE workers SET running_tasks = running_tasks + 1` of step 4 in technical design §4.2 is atomic, but it is executed only **after the claim has succeeded**, so it does not govern the filter before it.
+The `UPDATE workers SET running_tasks = running_tasks + 1` of step 4 is atomic, but it is executed only **after the claim has succeeded**, so it does not govern the filter before it.
 
 ## Decision
 
@@ -48,6 +48,6 @@ Effect:
 
 Claim requests of the same worker are serialised. This is acceptable: the claim rate of a single worker is limited by the heartbeat interval (30–60s) in the first place and is not a hot spot. The real concurrency comes from many workers, and workers are not serialised among themselves.
 
-## Relation to AC-M0-2
+## Relation to "the same task lease is never held twice"
 
-AC-M0-2 requires "0 cases of the same task lease being held twice", which `SKIP LOCKED` + CAS already guarantees. This ADR addresses another invariant: **at any moment `workers.running_tasks ≤ max_concurrent_tasks`**. The acceptance tests of P0 have to cover both invariants.
+"The same task lease is never held twice" is guaranteed by `SKIP LOCKED` + CAS. This ADR addresses another invariant: **at any moment `workers.running_tasks ≤ max_concurrent_tasks`**. The acceptance tests have to cover both invariants.

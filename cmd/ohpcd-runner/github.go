@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -67,7 +67,11 @@ func githubUserAgent() string {
 }
 
 // defaultOSLabel 与 defaultArchLabel 是缺省的系统标签与架构标签，写法与官方客户端一致。
+// 鸿蒙电脑的构建（ohos 标记）登记的系统标签是 HarmonyOS，不借用 Linux 的名字。
 func defaultOSLabel() string {
+	if version.HarmonyOSBuild {
+		return "HarmonyOS"
+	}
 	switch runtime.GOOS {
 	case "darwin":
 		return "macOS"

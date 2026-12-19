@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -54,7 +54,7 @@ func TestActionsFileCommandPathEntryLimit(t *testing.T) {
 	}
 }
 
-// 一份 1 MiB 的 GITHUB_PATH 处理起来是线性的：早先每收一条都把已收下的逐个比一遍，这样的文件要让 Runner 花上几分钟。
+// 一份 1 MiB 的 GITHUB_PATH 处理起来是线性的：每收一条都把已收下的逐个比一遍的写法，要让 Runner 花上几分钟。
 func TestActionsFileCommandBigPathFileIsFast(t *testing.T) {
 	h := newActionsHarness(t, "")
 	r := &actionsRun{c: &Context{Dir: h.dir}, fileEnv: map[string]string{}, github: map[string]any{}}

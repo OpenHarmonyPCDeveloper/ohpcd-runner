@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -65,7 +65,7 @@ func TestSweepStaleLeavesForeignTaskEntries(t *testing.T) {
 	if err := os.Remove(foreignFile); err != nil {
 		t.Fatal(err)
 	}
-	if res := b.SweepStale(); res != (SweepResult{}) {
+	if res := b.SweepStale(); res.Directories != 0 || res.Processes != 0 || res.Skipped != 0 || len(res.Failed) != 0 {
 		t.Errorf("这一遍应该什么都不做，实际 %+v", res)
 	}
 	if !present(filepath.Join(root, workRootMark)) {

@@ -7,7 +7,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.0.2] - 2026-12-17
+## [0.0.3] - 2026-12-19
+
+### Added
+
+- Protocol minor version 1.4 (additions only). The worker-level heartbeat
+  carries two optional fields: `runner_version` (the version of the runner
+  binary, so that the control plane can refresh the version of the worker from
+  the heartbeat) and `cleaning` (`true` while the runner is in the "cleanup
+  pending" state described below). Heartbeats that carry a task id do not have
+  them. The runner still registers with `protocol_version: "1.3"`, because the
+  current control plane accepts registrations up to 1.3; both additions are safe
+  for a control plane that does not know them. See `PROTOCOL.md` §3.4 and §3.25.
+- Cleanup at the end of a task retries, and pauses claiming while a directory
+  cannot be removed, instead of leaving it behind without a word. When the
+  one-off directory of a task cannot be removed, the runner first restores the
+  permissions of the directories inside it — a job can make a directory that
+  even the owner of the worker cannot read — and removes it again, then
+  retries quickly (it waits 1, 2 and 4 seconds, 7 seconds in total; it does
+  not retry while the runner is shutting down or the lease is lost). If the
+  directory still cannot be removed, the result of the task is reported as
+  usual — the outcome is decided by the job — and the final progress report
+  states `cleaned: false` with a `clean_error` reason. The runner then stops
+  claiming new tasks, reports `cleaning: true` and `available: false` in its
+  heartbeats, and tries again every 30 seconds. When a directory still cannot
+  be removed after three of these rounds, the runner renames it
+  (`leftover-<UTC time>-<original name>`, next to where it was), stops
+  keeping it on its list and takes tasks again; the renamed directory stays on
+  the disk until someone removes it. When even the renaming fails, the runner
+  keeps taking no tasks. On Linux builds (the builds for HarmonyOS PC
+  included), task directories left by an earlier run that the sweep at startup
+  cannot remove are handled in the same way. These rules apply to tasks of the
+  control plane; with GitHub as the task source the runner still removes the
+  directory once and only logs a warning when that fails. The paths and the
+  system error are written to `runner.log`, with the values held by the
+  redaction table masked.
+- Events on standard output for `run`: `task_finished` carries `cleaned`
+  (whether a directory of the task was left behind) and, when one was,
+  `clean_error`. A new `cleanup_pending` event (`task_id` for a task, `path`,
+  `clean_error`) is written when the runner stops taking tasks because of a
+  directory that could not be removed; a new `cleanup_set_aside` event
+  (`task_id`, `path`, `moved_to`, `clean_error`) is written when such a
+  directory has been renamed; and a new `cleanup_finished` event
+  (`duration_ms`) is written when the runner takes tasks again. The three
+  `cleanup_*` events are written without `--events` as well, like
+  `seal_unavailable`, so that a host application can show why the runner is
+  not taking tasks.
+- `scripts/sign-ohos.sh` signs with a certificate as well as self-signed.
+  When `OHPCD_SIGN_CERTFILE`, `OHPCD_SIGN_KEYSTORE` and `OHPCD_SIGN_KEYALIAS`
+  are set, it signs with the signing material of the application package; the
+  passwords are given in `OHPCD_SIGN_KEYPWD` and `OHPCD_SIGN_KEYSTOREPWD` and
+  are masked in the output. When one of the three variables is missing, the
+  script stops with an error and does not fall back to a self-signature. After
+  signing it reads the signature back and compares it with the requested mode.
+  `scripts/sign-ohos.sh --check <ELF>` prints the kind of signature of a
+  binary: `self-sign`, `certificate` or `none`. `scripts/build.sh ohos --sign`
+  passes these environment variables on. Whether the embedded runner runs
+  inside a package signed with a certificate has not been verified on a
+  HarmonyOS PC yet; see `docs/roadmap.md`.
+
+### Changed
+
+- On a HarmonyOS PC the runner reports `HarmonyOS`: the `runner.os` context, the
+  `RUNNER_OS` default environment variable, the `os` field of the `self-check`
+  output and the label it registers on GitHub.
+  Until now it reported `Linux`. GitHub only knows three operating-system labels,
+  so `HarmonyOS` is registered as a custom label and the runner no longer carries
+  the `Linux` label. A workflow that branches on `runner.os == 'Linux'` takes its
+  other branch on a HarmonyOS PC, and a job has to ask for a HarmonyOS PC with
+  `runs-on: [self-hosted, harmonyos]`. A runner registered with an earlier
+  version keeps its labels until it is removed and registered again.
+- The documentation and the comments in the code describe the current
+  behaviour only: notes about when something was introduced and
+  comparisons with earlier behaviour are gone. The protocol document has
+  a section on versions and compatibility in place of a revision history,
+  and the design records match the implementation.
+- A message that says that a job uses something the executor does not
+  support no longer speaks of a version of the runner. The messages now
+  read `作业用了执行器还不支持的写法`, `执行器不支持 cmd shell` and
+  `执行器还不能在容器里执行作业`; `docs/troubleshooting.md` quotes the
+  current texts.
+
+### Fixed
+
+- `scripts/sign-ohos.sh` masks the passwords in the output of the signing
+  tool also when they contain `|` or `\`.
+
+### Security
+
+- The ticket file (`--ticket-file`) is checked before it is read. It has to
+  be a regular file of at most 4 KiB, and on Unix-like systems it must not be
+  readable or writable by group or others (mode `0600`). A file that does not
+  meet these conditions is not read: the runner reports that it needs a new
+  ticket and exits with code `5`. The message names the path and the reason,
+  never the content of the file.
+
+## [0.0.2] - 2026-12-19
 
 ### Added
 
@@ -34,7 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `bash` that comes with Git) kept running and kept writing to the job log
   after it was supposed to have stopped.
 
-## [0.0.1] - 2026-12-17
+## [0.0.1] - 2026-12-19
 
 First public release.
 

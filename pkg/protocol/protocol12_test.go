@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// 协议次版本 1.2（PROTOCOL §3.23）：认领应答里的 source、换取限时下载地址、结果上报里的 source。
+// 协议 1.2（PROTOCOL §3.23）：认领应答里的 source、换取限时下载地址、结果上报里的 source。
 
 // 认领应答里的 source：有就解出来；没有（或为 null）按转发处理；写坏了不让认领失败，按没有处理。
 func TestClaimResponseSource12(t *testing.T) {

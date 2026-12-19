@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -292,7 +292,7 @@ func TestConvertJobAcceptsBothJobMessageTypes(t *testing.T) {
 }
 
 // 工作流里带 ${{ }} 的值，GitHub 在服务端处理成了记号：文字与表达式混排的值（run 步骤的脚本最常见）整个是一个表达式记号，
-// 写法是 format('…{0}…', 各表达式)——格式串里的花括号写成两个，单引号写成两个（2026-12-13 实测）。换算后交给执行器的
+// 写法是 format('…{0}…', 各表达式)——格式串里的花括号写成两个，单引号写成两个（实测）。换算后交给执行器的
 // 是 ${{ 表达式 }}，执行器求值得到原来的值——与官方客户端在工位上把这个记号当表达式求值相同。
 func TestConvertJobKeepsExpressionsAsTemplates(t *testing.T) {
 	const script = "set -eu\nhold=\"{0}\"\ncase \"$hold\" in ''''|*[!0-9]*) hold=0 ;; esac\necho {{brace}}\n"

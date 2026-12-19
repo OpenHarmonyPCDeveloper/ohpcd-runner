@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -341,12 +341,17 @@ func (b *BwrapBackend) Evidence(dir *TaskDir) map[string]string {
 }
 
 func (b *BwrapBackend) Cleanup(dir *TaskDir) bool {
+	cleaned, _ := b.CleanupWithProblem(dir)
+	return cleaned
+}
+
+// CleanupWithProblem 同 Cleanup，另外给出没清干净的原因（哪些路径还在、删除时的错误，见 cleanup.go）。
+func (b *BwrapBackend) CleanupWithProblem(dir *TaskDir) (bool, string) {
 	if !ValidTaskID(dir.TaskID) {
-		return false
+		// 说明里不带路径：路径里有任务号原文，写法不对的任务号不回显（见 ValidTaskID）
+		return false, "任务号不合规，没有清理任务目录"
 	}
-	_ = os.RemoveAll(dir.Host)
-	_ = os.RemoveAll(auxDir(dir))
-	return !exists(dir.Host) && !exists(auxDir(dir))
+	return removeTaskDirs(dir.Host, auxDir(dir))
 }
 
 // SweepStale 清掉上一次运行中断时留下的任务目录与辅助目录，做法与工作目录后端相同（见 WorkspaceBackend.SweepStale）：
@@ -420,7 +425,7 @@ func (b *BwrapBackend) SelfCheck(ctx context.Context) (Caps, map[string]string, 
 		detail[k] = v
 	}
 	// 沙箱里的启动信号在这台机器上收不收得到（见 sandboxStartWrapper）：收不到就不再靠它，任务按标准错误里的
-	// bwrap 报错行判断沙箱有没有搭起来（作业能伪造那几行，安全审计 R-08 的问题在这台机器上因此仍在）
+	// bwrap 报错行判断沙箱有没有搭起来（作业能伪造那几行，这个隐患在这台机器上因此仍在）
 	if started {
 		detail["start_signal"] = "ok"
 	} else {

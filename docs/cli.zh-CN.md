@@ -45,7 +45,7 @@
 |---|---|---|---|---|
 | `--url 地址` | 通用 | `OHPCD_RUNNER_URL` | 空 | 控制面根地址，`run`、`register` 必填，写成 `http(s)://主机[:端口]`。不能带用户名与口令，带了是配置错误 |
 | `--allow-insecure-http` | 通用 | `OHPCD_RUNNER_ALLOW_INSECURE_HTTP=1` | 关 | 放行「不在本机的控制面用明文 http」，启动时打一条警告 |
-| `--ticket-file 路径` | 通用 | `OHPCD_RUNNER_TICKET_FILE` | 空 | 一次性票据文件，注册成功即删 |
+| `--ticket-file 路径` | 通用 | `OHPCD_RUNNER_TICKET_FILE` | 空 | 一次性票据文件，注册成功即删。文件必须是普通文件，不超过 4 KiB；类 Unix 系统上不能让同组与其他用户读写（例如权限 `0600`）。不符合时按没有票据处理：Runner 要求换一张新票据，退出码 `5` |
 | `--state-dir 路径` | 通用 | `OHPCD_RUNNER_STATE_DIR` | `/var/lib/ohpcd-runner` | 状态目录：身份文件、主机 id |
 | `--work-root 路径` | 通用 | `OHPCD_RUNNER_WORK_ROOT` | 空（即 `<状态目录>/work`） | 每个任务一个一次性目录的根。相对路径按启动 Runner 时的当前目录换成绝对路径 |
 | `--hostname 名字` | 通用 | `OHPCD_RUNNER_HOSTNAME` | 空（即 `<前缀>-<稳定 id>`） | 登记用主机名 |
@@ -88,7 +88,7 @@
 | `--repo 地址` | `github register` | 无 | 无（必填） | 仓库地址，写成 `https://github.com/<所有者>/<仓库>`；只支持 `github.com` |
 | `--name 名字` | `github register` | 无 | 无（必填） | runner 的名字：字母、数字、`_` 与 `-`，在这个仓库里不能重名 |
 | `--labels 标签,标签` | `github register` | 无 | 无 | 在 `self-hosted`、系统标签与架构标签之外另外登记的标签；工作流用 `runs-on` 按它们选 runner |
-| `--os-label 标签` | `github register` | 无 | 按平台为 `Linux`、`macOS` 或 `Windows` | 系统标签 |
+| `--os-label 标签` | `github register` | 无 | 按平台为 `Linux`、`macOS` 或 `Windows`；鸿蒙电脑的构建为 `HarmonyOS` | 系统标签 |
 | `--arch-label 标签` | `github register` | 无 | 按平台为 `X64`、`X86`、`ARM64` 或 `ARM` | 架构标签 |
 | `--token-file 路径` | `github register` | 无 | 无（必填） | 存放登记令牌的文件：普通文件，不超过 4096 字节，权限 `0600`，只有一行登记令牌；登记成功即删 |
 | `--state-dir 路径` | `github register`、`github run`、`github forget` | `OHPCD_RUNNER_STATE_DIR` | `/var/lib/ohpcd-runner` | 状态目录，`github.json` 写进它或从它读出 |
@@ -114,7 +114,10 @@
 | `ready` | 可以认领任务 | `worker_id` |
 | `token_renewed` | 工位令牌已续期 | `expires_at` |
 | `task_started` | 开始执行任务 | `task_id`、`task_type` |
-| `task_finished` | 任务已收场 | `task_id`、`task_type`、`outcome`、`is_infra`、`error`、`conclusion` |
+| `task_finished` | 任务已收场 | `task_id`、`task_type`、`outcome`、`is_infra`、`error`、`conclusion`、`cleaned`、`clean_error` |
+| `cleanup_pending` | 有任务目录删不掉，删掉或挪到一边之前工位不接新任务 | `task_id`、`path`、`clean_error` |
+| `cleanup_set_aside` | 再清 3 轮仍然删不掉的目录已被改名挪到一边，工位恢复接任务；改过名字的目录留在磁盘上，等人工删除 | `task_id`、`path`、`moved_to`、`clean_error` |
+| `cleanup_finished` | Runner 的名单上不再有删不掉的目录，工位恢复接任务 | `duration_ms` |
 | `auth_lost` | 工位令牌被控制面拒绝 | `error` |
 | `stopped` | 主循环已停止 | `error`（排空超时时带，值为 `排空超时`） |
 | `seal_unavailable` | 某个作业步骤没能带系统调用过滤运行 | `task_id`、`step`、`reason` |
@@ -123,7 +126,7 @@
 | `duplicate_task` | 控制面把正在运行的任务又发来一次，Runner 没有重复执行 | `task_id`、`task_type`、`error` |
 | `identity_channel_closed` | 身份通道断开 | — |
 
-`task_finished` 的 `outcome` 取 `reported`、`failed`、`lease_lost`、`unreported`、`handed_back`，说的是任务的去向；作业成败另看 `conclusion`。`seal_unavailable` 与 `identity_channel_closed` 不带 `--events` 也会写到标准输出。
+`task_finished` 的 `outcome` 取 `reported`、`failed`、`lease_lost`、`unreported`、`handed_back`，说的是任务的去向；作业成败另看 `conclusion`。`seal_unavailable`、`identity_channel_closed`、`cleanup_pending`、`cleanup_set_aside` 与 `cleanup_finished` 不带 `--events` 也会写到标准输出。
 
 `task_started` 另带任务的信息：`job_name`、`source`（`control_plane` 或 `github`）、`repository`、`workflow`、`ref`、`sha`、`run_id`、`run_number`、`run_attempt`、`event_name`、`run_url`（这次运行的页面；GitHub 任务来源在知道仓库地址与运行编号时给出）与 `steps_total`。任务来源没有给出的项不带。
 
@@ -140,6 +143,8 @@
 
 `duplicate_task`：同一个任务号已经在运行时，控制面又把它发来一次。Runner 不开始第二个执行体，发这一条事件并记一条告警；这一次不发心跳，隔一个轮询间隔再认领，任务等租约到期由控制面收回。
 
+`task_finished` 的 `cleaned` 说明工位上有没有留下这个任务的目录。任务目录删不掉时，Runner 先把里面各层目录的权限补回来，再快速重试几次（共等待 7 秒），不影响任务的结论；仍然删不掉时 `cleaned` 为 `false`，`clean_error` 给出原因，接着写一条 `cleanup_pending`（`task_id` 只有任务结束留下的目录才带；上一次运行留下的目录不带它）。此后这个工位不认领新任务，心跳里 `cleaning` 为 `true`、`available` 为 `false`，每 30 秒再删一次；再清 3 轮仍然删不掉的目录被改名（新名字以 `leftover-` 开头）挪到一边，Runner 写一条 `cleanup_set_aside`，改过名字的目录留在磁盘上，等人工删除；名单上不再有这样的目录时写一条 `cleanup_finished`，恢复认领。路径与系统报的错也写在 `runner.log` 里，登记进脱敏表的值会遮掉。以 GitHub 为任务来源时只删一次，删不掉只记一条告警，不写这三个 `cleanup_*` 事件。
+
 `github run --events` 写出的是同一种形状，`worker_id` 是登记里的 runner 名字。它用到上表里的 `ready`（第一次连上 GitHub）、`task_started`、`task_finished`、`seal_unavailable` 与 `stopped`，另有两种：
 
 | `event` | 含义 | 另带的字段 |
@@ -147,7 +152,7 @@
 | `github_unreachable` | 建会话没有成功，或者取消息出错：每出一次错写一条 | `error`（是哪一步和原因）、`attempts`（到那一刻连续出错的次数） |
 | `github_reachable` | 连不上之后恢复 | `attempts`（这一轮连续出错的次数）、`failed_for` |
 
-GitHub 作业的 `task_started` 与 `task_finished` 另带 `job_name`（GitHub 上显示的作业名），`task_type` 是 `ci.actions`，`task_started` 也带上文列出的其余字段；`task_finished` 的 `outcome` 只有 `reported` 与 `unreported` 两种。`conclusion` 用 GitHub 的写法，作业级只会出现四种：`succeeded`、`failed`、`canceled` 与 `abandoned`（作业的租期失效，结果按放弃上报）；`succeededWithIssues` 与 `skipped` 只出现在步骤结果里。`registered`、`token_renewed`、`auth_lost`、`control_unreachable`、`control_reachable`、`duplicate_task` 与 `identity_channel_closed` 只在以控制面为任务来源时出现。
+GitHub 作业的 `task_started` 与 `task_finished` 另带 `job_name`（GitHub 上显示的作业名），`task_type` 是 `ci.actions`，`task_started` 也带上文列出的其余字段；`task_finished` 的 `outcome` 只有 `reported` 与 `unreported` 两种。`conclusion` 用 GitHub 的写法，作业级只会出现四种：`succeeded`、`failed`、`canceled` 与 `abandoned`（作业的租期失效，结果按放弃上报）；`succeededWithIssues` 与 `skipped` 只出现在步骤结果里。`registered`、`token_renewed`、`auth_lost`、`control_unreachable`、`control_reachable`、`duplicate_task` 与 `identity_channel_closed` 只在以控制面为任务来源时出现。`github run` 的 `task_finished` 不带 `cleaned`，也不写 `cleanup_pending` 与 `cleanup_finished`：作业结束时 Runner 只删一次任务目录，删不掉只记一条告警。
 
 ### 实时记录
 
@@ -162,7 +167,7 @@ GitHub 作业的 `task_started` 与 `task_finished` 另带 `job_name`（GitHub �
 | `step_finished` | 一步结束 | `step_index`、`step`、`conclusion`、`duration_ms` |
 | `job_finished` | 任务结束，这是最后一条 | `outcome`、`conclusion`、`is_infra`、`error` |
 
-每条记录开头是 `v`（记录格式的版本，现在是 `1`）、`t`（本地时间，毫秒）与 `event`。`text` 是同一步、同一路的上一条记录之后新到的输出；把一步一路的记录依次接起来就是这一路完整的输出。输出在写入之前打过码：Runner 为这个作业登记的密钥值都换成了 `***`。`conclusion` 与 `step_finished` 事件的写法相同，GitHub 任务来源也是。`job_finished` 的 `outcome` 与 `task_finished` 的取值相同。
+每条记录开头是 `v`（记录格式的版本，取值 `1`）、`t`（本地时间，毫秒）与 `event`。`text` 是同一步、同一路的上一条记录之后新到的输出；把一步一路的记录依次接起来就是这一路完整的输出。输出在写入之前打过码：Runner 为这个作业登记的密钥值都换成了 `***`。`conclusion` 与 `step_finished` 事件的写法相同，GitHub 任务来源也是。`job_finished` 的 `outcome` 与 `task_finished` 的取值相同。
 
 单个任务的输出至多 2 MiB。记录只留最近 20 个任务、至多 7 天。实时记录只用于显示；完整的内容以控制面或 GitHub 上的作业日志为准。记录的种类与字段以后只会增加，读到不认识的忽略即可。
 

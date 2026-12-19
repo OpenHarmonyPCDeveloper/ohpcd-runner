@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -123,7 +123,7 @@ func assertHandedBack(t *testing.T, f *fixture, res *Result, id, why string) {
 	}
 }
 
-/* ───────── 3.2 认领应答 / 3.4 续做的准备 ───────── */
+/* ───────── 认领应答 / 续做的准备 ───────── */
 
 func TestResumePrepDownloadsArtifactsAndInjectsEnv(t *testing.T) {
 	f := newFixture(t)
@@ -377,7 +377,7 @@ func TestMalformedResumeFailsAsInfraAndBadTreeMeansProtocol10(t *testing.T) {
 		t.Fatalf("Outcome = %s infra=%v（%s），want failed + 基础设施错误；日志：\n%s", got.Outcome, got.IsInfra, got.Err, f.logs.String())
 	}
 
-	// tree / protocol 写坏了：按没有处理——不给步骤任务接口，作业照常跑（1.0 的行为）。
+	// tree / protocol 写坏了：按没有处理——不给步骤任务接口，作业照常跑（与不带 task.protocol 的任务一样）。
 	// 租约从假控制面发（fencing 要对得上），再把写坏的 tree / protocol 塞回应答里，走真实认领的解码路
 	f2 := newFixture(t)
 	plain := &protocol.ClaimedTask{TaskID: "t-badtree", Mode: "inline", Priority: 5, Type: typeTree, Payload: payloadOf(map[string]any{"type": typeTree}),
@@ -418,7 +418,7 @@ func TestMalformedResumeFailsAsInfraAndBadTreeMeansProtocol10(t *testing.T) {
 	}
 }
 
-/* ───────── 3.3 受限令牌与任务树请求 ───────── */
+/* ───────── 受限令牌与任务树请求 ───────── */
 
 func TestRestrictedTaskAPIToken(t *testing.T) {
 	f := newFixture(t)
@@ -459,7 +459,7 @@ func TestRestrictedTaskAPIToken(t *testing.T) {
 		if executor.HandedBack(c) {
 			t.Error("委派成功不交还工位：父任务继续执行")
 		}
-		// 换明文、取模型 key、申请审批（1.0 的那种）一律被拒——控制面那边一次都不该收到
+		// 换明文、取模型 key、申请审批（/approval）一律被拒——控制面那边一次都不该收到
 		for _, kind := range []string{"secret", "llm-key", "approval"} {
 			if code, _, m := apiCall(t, c, http.MethodPost, "/"+kind, `{"label":"npm-token"}`); code != http.StatusForbidden || errCode(m) != "forbidden" {
 				t.Errorf("受限令牌调 %s 应 403 forbidden：%d %v", kind, code, m)
@@ -478,7 +478,7 @@ func TestRestrictedTaskAPIToken(t *testing.T) {
 		t.Errorf("受限令牌换不到明文、取不到模型 key、申请不了审批：不应有这些调用，实际 %v", ops)
 	}
 
-	// 完整令牌照旧：能换明文；错的令牌、不带令牌都是 401
+	// 完整令牌不受限：能换明文；错的令牌、不带令牌都是 401
 	api, err := startTaskAPI()
 	if err != nil {
 		t.Fatal(err)
@@ -681,7 +681,7 @@ func TestInvalidTreeBodyIsRejectedBeforeControlPlane(t *testing.T) {
 	}
 }
 
-/* ───────── 3.4 交还工位之后的收场 ───────── */
+/* ───────── 交还工位之后的收场 ───────── */
 
 func TestAskHandsBackWorker(t *testing.T) {
 	for _, state := range []string{"open", "auto_rejected"} {
@@ -759,7 +759,7 @@ func TestReturnRejectedKeepsLeaseAndJobContinues(t *testing.T) {
 		if executor.HandedBack(c) {
 			t.Fatal("交还被拒：租约还在手里，不该标记为已交还")
 		}
-		// 这种任务应当走 1.0 的 /result
+		// 这种任务应当照常经 /result 交回
 		if err := c.Report(c.Ctx, map[string]any{"after": "reject"}); err != nil {
 			t.Errorf("被拒绝之后应还能上报进度：%v", err)
 		}
@@ -829,7 +829,7 @@ func TestRequestApprovalOpenHandsBackWorker(t *testing.T) {
 	}
 }
 
-/* ───────── 3.5 申请审批：作业经回环任务接口调用 ───────── */
+/* ───────── 申请审批：作业经回环任务接口调用 ───────── */
 
 // rawBodies 挑出控制面收到的 op 请求的请求体原文（按到达顺序）。
 func rawBodies(f *fixture, op string) []string {
@@ -978,7 +978,7 @@ func TestRequestApprovalRejectedIsRelayedAsIs(t *testing.T) {
 	}
 }
 
-/* ───────── 3.17 / 3.18：不认识或缺失的 state 一律按已交还处理 ───────── */
+/* ───────── PROTOCOL §3.17 / §3.18：不认识或缺失的 state 一律按已交还处理 ───────── */
 
 // TestHandBackReason 钉住判断本身。回环任务接口与执行器接口共用这一份：ask 成功即交还，request-approval 只有
 // not_required 不交还，return 成功即交还，delegate 不交还。不认识、缺失、解不出来的 state 都算「已交还」——
@@ -1014,11 +1014,11 @@ func TestHandBackReason(t *testing.T) {
 		{"approval 空对象", protocol.TreeAPIRequestApproval, `{}`, "request-approval" + unknown},
 		{"approval data 为 null", protocol.TreeAPIRequestApproval, `null`, "request-approval" + unknown},
 		{"approval data 是空的", protocol.TreeAPIRequestApproval, ``, "request-approval" + unknown},
-		// return：成功即交还（与改动之前一样）
+		// return：成功即交还
 		{"return", protocol.TreeAPIReturn, `{"task_status":"waiting_children","open_children":2}`, "return:waiting_children"},
 		{"return 没有 task_status", protocol.TreeAPIReturn, `{}`, "return:waiting_children"},
 		{"return 别的 task_status", protocol.TreeAPIReturn, `{"task_status":"something_else"}`, "return:something_else"},
-		// delegate：不交还（与改动之前一样）
+		// delegate：不交还
 		{"delegate", protocol.TreeAPIDelegate, `{"delegation_id":"del-1","state":"open","child_task_id":"child-1"}`, ""},
 		{"delegate 没有 state", protocol.TreeAPIDelegate, `{}`, ""},
 	} {
@@ -1196,7 +1196,7 @@ func TestHeartbeatStatusHandsBackWorker(t *testing.T) {
 }
 
 func TestWaitingHumanIsNotHandedBack(t *testing.T) {
-	// 任务停在 waiting_human（1.0 的审批等待）：工位仍被占着，不能当成已交还
+	// 任务停在 waiting_human（等待 /approval 的裁决）：工位仍被占着，不能当成已交还
 	f := newFixture(t)
 	f.deps.Executors[typeTree] = &probe{typ: typeTree, run: func(c *executor.Context) (*executor.Outcome, error) {
 		time.Sleep(200 * time.Millisecond) // 足够几拍心跳

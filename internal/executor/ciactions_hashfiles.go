@@ -1,10 +1,10 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package executor
 
-// hashFiles 的宿主实现（说明第 8 节）：在任务的工作目录（Runner 进程这一侧的路径）里按 glob 找文件，算一份结果确定的摘要。
+// hashFiles 的宿主实现：在任务的工作目录（Runner 进程这一侧的路径）里按 glob 找文件，算一份结果确定的摘要。
 // 引擎包本身不读文件——它把每个参数转成文本交过来，找文件与算摘要都在这里。
 //
 // 规则（与 PROTOCOL §3.13「hashFiles」一节一致）：

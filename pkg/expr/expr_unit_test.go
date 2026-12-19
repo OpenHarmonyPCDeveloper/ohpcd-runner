@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -44,7 +44,7 @@ func text(t *testing.T, src string) string {
 }
 
 func TestUnitArithmeticIsPlainSyntaxError(t *testing.T) {
-	// GitHub 表达式没有算术：这些写法就是语法错误（不再是「GitHub 合法、本引擎没做」）
+	// GitHub 表达式没有算术：这些写法就是语法错误（不是「GitHub 合法、本引擎没做」）
 	for _, src := range []string{"1 + 2", "1 - 2", "1 * 2", "1 / 2", "1 % 2", "a * b", "1 + +2", "1.5 + 1",
 		"true + 1", "(1) + (2)", "1.5 - 1", "1 +2", "1 -2", "-x", "+x", "1 +"} {
 		if e := evalErr(src, nil, noRoots(okStatus)); e == nil || e.Code != CodeSyntax {

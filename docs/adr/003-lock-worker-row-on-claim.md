@@ -2,13 +2,13 @@
 
 > 英文版：[English](003-lock-worker-row-on-claim.en.md)。中文为正本；两份不一致时以中文为准。
 
-- 状态：已采纳（P0）
+- 状态：已采纳
 - 日期：2026-11-30
-- 关联：技术方案 §4.2「原子认领：选任务 + 加锁」
+- 关联：`protocol/PROTOCOL.md` §3.2（认领）
 
 ## 背景
 
-技术方案 §4.2 的认领事务分四步：
+认领事务分四步：
 
 1. `WITH candidate AS (SELECT … FOR UPDATE OF t SKIP LOCKED LIMIT 1)` 选任务
 2. `UPDATE tasks … FROM candidate WHERE status = 'queued'` 置 owner（CAS）
@@ -32,7 +32,7 @@
 
 工位侧不一定是 bug（有些工位确实能并发跑），但**平台承诺的并发上限被静默突破**，调度器的容量约束失效。
 
-技术方案 §4.2 步骤 4 的 `UPDATE workers SET running_tasks = running_tasks + 1` 是原子的，但它在**认领成功之后**才执行，管不到前面的筛选。
+步骤 4 的 `UPDATE workers SET running_tasks = running_tasks + 1` 是原子的，但它在**认领成功之后**才执行，管不到前面的筛选。
 
 ## 决定
 
@@ -48,6 +48,6 @@
 
 同一工位的认领请求串行化。可接受：单个工位的认领频率本来就受心跳间隔（30–60s）制约，不是热点；真正的并发来自多工位，而多工位之间不串行。
 
-## 与 AC-M0-2 的关系
+## 与「同一任务的租约不被重复持有」的关系
 
-AC-M0-2 要求「0 次重复持有同一任务租约」——`SKIP LOCKED` + CAS 已经保证。本 ADR 解决的是另一个不变量：**任意时刻 `workers.running_tasks ≤ max_concurrent_tasks`**。P0 的验收测试要同时覆盖两个不变量。
+「同一任务的租约被重复持有的次数为 0」由 `SKIP LOCKED` + CAS 保证。本 ADR 解决的是另一个不变量：**任意时刻 `workers.running_tasks ≤ max_concurrent_tasks`**。验收测试要同时覆盖这两个不变量。

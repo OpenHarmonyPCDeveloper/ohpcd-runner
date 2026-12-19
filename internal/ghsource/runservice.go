@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -74,7 +74,7 @@ type CompleteJobRequest struct {
 	Outputs     map[string]Variable `json:"outputs,omitempty"`
 	StepResults []StepResult        `json:"stepResults,omitempty"`
 	Annotations []Annotation        `json:"annotations,omitempty"`
-	// EnvironmentURL 是部署类作业给出的环境地址；这一版不用。
+	// EnvironmentURL 是部署类作业给出的环境地址；这里不用。
 	EnvironmentURL string `json:"environmentUrl,omitempty"`
 	// BillingOwnerID 与 InfrastructureFailureCategory 照任务引用和实际情况带上；不用时留空。
 	BillingOwnerID                string `json:"billingOwnerId,omitempty"`

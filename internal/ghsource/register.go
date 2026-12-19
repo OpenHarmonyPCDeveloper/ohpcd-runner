@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -118,6 +118,8 @@ type agentLabel struct {
 }
 
 // buildLabels 拼出登记时上报的标签：self-hosted、系统、架构三个缺省标签在前，用户标签在后。
+// 操作系统那一个标签只认官方客户端的三个名字（Linux / Windows / macOS）；别的名字——鸿蒙电脑的
+// HarmonyOS——按自定义标签登记。所以鸿蒙工位登记的标签里没有 Linux，runs-on: linux 选不中它。
 func buildLabels(osLabel, archLabel string, user []string) []agentLabel {
 	if osLabel == "" {
 		osLabel = DefaultOSLabel
@@ -127,13 +129,22 @@ func buildLabels(osLabel, archLabel string, user []string) []agentLabel {
 	}
 	labels := []agentLabel{
 		{Name: "self-hosted", Type: "system"},
-		{Name: osLabel, Type: "system"},
+		{Name: osLabel, Type: osLabelType(osLabel)},
 		{Name: archLabel, Type: "system"},
 	}
 	for _, l := range user {
 		labels = append(labels, agentLabel{Name: l, Type: "user"})
 	}
 	return labels
+}
+
+// osLabelType 说操作系统标签算缺省标签（system）还是自定义标签（user）：名字不分大小写。
+func osLabelType(name string) string {
+	switch strings.ToLower(name) {
+	case "linux", "windows", "macos":
+		return "system"
+	}
+	return "user"
 }
 
 // Register 向 GitHub 登记这个 runner。登记令牌只在这次调用里使用，不保存。

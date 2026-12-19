@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -197,7 +197,7 @@ func TestTokenValueReadsScalarsAndExpressions(t *testing.T) {
 	}
 }
 
-// 表达式记号的原文缺失或不是字符串：读不出来。以前悄悄还原成空的 ${{  }}，整条消息照常读入，到执行时才以语法错误结束。
+// 表达式记号的原文缺失或不是字符串：读不出来，不让它悄悄变成一个空的表达式、到执行时才以语法错误结束。
 func TestMappingRejectsExpressionWithoutText(t *testing.T) {
 	for name, inputs := range map[string]string{
 		"表达式记号没有 expr":       `{"type":2,"map":[{"Key":"a","Value":{"type":3}}]}`,

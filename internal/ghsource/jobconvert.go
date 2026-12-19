@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -28,11 +28,11 @@ import (
 //   - github / needs / vars / inputs / strategy 这几个上下文根与 matrix 来自 contextData；GITHUB_* 缺省环境变量由执行器
 //     按 github 上下文自己拼（取的字段与官方客户端一样）。
 //
-// 这一版的执行器做不了的写法不近似、不跳过，换算直接报错（ErrUnsupported）——在容器里运行的作业（作业容器、服务容器）、
+// 执行器做不了的写法不近似、不跳过，换算直接报错（ErrUnsupported）——在容器里运行的作业（作业容器、服务容器）、
 // 后台步骤、不是动作步骤的步骤。
 
-// ErrUnsupported：作业里有这一版的执行器不支持的写法，错误信息里写明是哪一种。
-var ErrUnsupported = errors.New("作业用了这一版不支持的写法")
+// ErrUnsupported：作业里有执行器不支持的写法，错误信息里写明是哪一种。
+var ErrUnsupported = errors.New("作业用了执行器还不支持的写法")
 
 // typeCIActions 是 Actions 作业在执行器表里的任务类型。
 const typeCIActions = "ci.actions"
@@ -177,7 +177,7 @@ func convertStep(st JobStep, number int) (map[string]any, error) {
 	case !st.IsAction():
 		return nil, fmt.Errorf("%w：第 %d 步不是动作步骤（类型 %s）", ErrUnsupported, number, st.Type)
 	case st.Background || st.ParallelGroupID != "":
-		return nil, fmt.Errorf("%w：第 %d 步是后台步骤，这一版的执行器不支持", ErrUnsupported, number)
+		return nil, fmt.Errorf("%w：第 %d 步是后台步骤，执行器还不支持", ErrUnsupported, number)
 	}
 	out := map[string]any{}
 	switch {

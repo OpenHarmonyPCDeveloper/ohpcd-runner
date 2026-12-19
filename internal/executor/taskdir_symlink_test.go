@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -117,7 +117,7 @@ func TestActionsStepScriptNotWrittenThroughSymlinkOutside(t *testing.T) {
 		}
 	})
 	r := <-done
-	// 这一步没起进程，整个 Run 以「作业的失败」返回（同 prepareFiles 原有的报错方式），不记成基础设施错误
+	// 这一步没起进程，整个 Run 以「作业的失败」返回（同 prepareFiles 的报错方式），不记成基础设施错误
 	fault, ok := AsFailure(r.err)
 	if !ok || fault.IsInfra {
 		t.Fatalf("作业放的链接是作业的失败，不是基础设施错误：%v", r.err)

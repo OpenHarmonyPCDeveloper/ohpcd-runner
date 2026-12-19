@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -27,7 +27,7 @@ import (
 // （协议总则：被拒的写操作绝不重试）。
 //
 // 只用标准库。连接复用（keep-alive）：工位的出站带宽很小，每个请求都新建一条加密连接的话，光握手就占掉
-// 几 kbps（2026-12-10 实测：握手阶段工位要收约 5,700 字节、发约 1,600 字节）。控制面现在允许空闲连接保持
+// 几 kbps（实测：握手阶段工位要收约 5,700 字节、发约 1,600 字节）。控制面允许空闲连接保持
 // 120 秒，所以这里复用连接，空闲连接 30 秒就由工位一侧先关（明显短于 120 秒，避免撞上控制面关连接的时刻），
 // 连接池最多留 4 条。
 //
@@ -446,7 +446,7 @@ func (c *Client) LLMKey(ctx context.Context, token, taskID string, fencing int) 
 	return call[LLMKey](ctx, c, http.MethodPost, taskPath(taskID, "/llm-key"), reqOpts{token: token, fencing: AsFencing(fencing)})
 }
 
-// SourceTicket：§3.23 换取限时下载地址（协议次版本 1.2）。只在认领应答带 source.mode = direct、而里面没有给地址时才调
+// SourceTicket：§3.23 换取限时下载地址（协议 1.2）。只在认领应答带 source.mode = direct、而里面没有给地址时才调
 // （私有仓库的归档地址只有几分钟有效，所以到取源码那一步才换）。鉴权与 fencing 头同其它任务级接口，无请求体。
 //
 // 应答里的 url 带着只对本任务、本仓库有效的限时凭据，属于机密：调用方只把它留在内存里，不写任务目录、日志、产物。

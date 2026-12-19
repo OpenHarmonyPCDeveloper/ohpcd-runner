@@ -168,7 +168,7 @@ Environment=OHPCD_RUNNER_TASKS_MAX=$TASK_TASKS_MAX
 Environment=OHPCD_RUNNER_MAX_CONCURRENT=1
 Environment=OHPCD_RUNNER_LOG_LEVEL=info
 # 这个单元故意不带任何沙箱选项（ProtectSystem / ProtectHome / PrivateTmp / RestrictSUIDSGID /
-# LockPersonality / NoNewPrivileges / RestrictNamespaces 都不要加）——实测（2026-12-01）：
+# LockPersonality / NoNewPrivileges / RestrictNamespaces 都不要加）——实测：
 #   · 用户级单元里，非特权的 user manager 实现挂载型选项（ProtectSystem 等）要先把服务放进一个
 #     user namespace，bwrap 在里面就建不了自己的（Runner 进程的 AppArmor 标签是 unprivileged_userns）；
 #   · seccomp 型选项（RestrictSUIDSGID / LockPersonality / RestrictNamespaces）会隐式打开 NNP，
@@ -194,7 +194,7 @@ SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
 runuser -u "$RUNNER_USER" -- env XDG_RUNTIME_DIR="/run/user/$U" systemctl --user enable --now ohpcd-runner.service >/dev/null 2>&1 || true
 runuser -u "$RUNNER_USER" -- env XDG_RUNTIME_DIR="/run/user/$U" systemctl --user restart ohpcd-runner.service
 # 内容级断言：进程活着不算数，日志里要看到「隔离后端已选定 … "level":"<ISOLATION>"」（auto 时级别取自评结果）。
-# 用户级单元的日志按 _SYSTEMD_USER_UNIT 过滤：journalctl -u 在这台机器上匹配不到用户单元（2026-12-03 实测）。
+# 用户级单元的日志按 _SYSTEMD_USER_UNIT 过滤：journalctl -u 在这台机器上匹配不到用户单元（实测）。
 journal() { journalctl _UID="$U" _SYSTEMD_USER_UNIT=ohpcd-runner.service --since "$SINCE" --no-pager -o cat 2>/dev/null; }
 state=activating
 for i in $(seq 1 30); do

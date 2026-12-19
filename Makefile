@@ -1,5 +1,5 @@
 # 常用入口。除 Go 之外没有别的依赖。
-VERSION ?= 0.0.2
+VERSION ?= 0.0.3
 export VERSION
 
 .PHONY: build test vet fmt check clean

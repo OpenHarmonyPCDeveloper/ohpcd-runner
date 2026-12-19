@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -18,7 +18,7 @@ const (
 
 // retryExec 调用 attempt 替换当前进程映像。execve 被信号处理函数打断之后系统不会自己重来（信号处理函数运行过之后
 // 它一律返回 EINTR），而进程里随时可能有信号到（Go 运行时抢占用的信号就是其中之一）：被信号打断时重来，
-// 别的错误原样返回。真机上见过一次：装过滤之前「无法重新启动自身：interrupted system call」，那一步没有带上过滤。
+// 别的错误原样返回。不重来的话，装过滤之前就会以「无法重新启动自身：interrupted system call」失败，那一步带不上过滤（真机上实测）。
 // 试满了次数还被打断，返回最后那个错误。
 func retryExec(attempt func() error) error {
 	var err error

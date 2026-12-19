@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -16,12 +16,12 @@ import (
 
 /* ───────── fromJSON 的重复键检查 ─────────
  *
- * dedupeKeys 早先每写入一个键，都把结果里已有的键逐个扫一遍、逐个转小写再比：键多的时候是平方级
- * （几千个键要零点几秒）。现在查表。规则不变：只差大小写的键算同一个，后写入的值生效，
- * 保留先写入的键名（位置也是先写入的那个）。
+ * dedupeKeys 用查表：每写入一个键，查结果里有没有只差大小写的键。逐个扫一遍已有的键、逐个转小写再比
+ * （dedupeKeysReference 的做法），键多的时候是平方级（几千个键要零点几秒）。规则：只差大小写的键算同一个，
+ * 后写入的值生效，保留先写入的键名（位置也是先写入的那个）。
  */
 
-// dedupeKeysReference 是改之前的写法，留在这里当参考实现：查表的结果必须与它逐个键相同。
+// dedupeKeysReference 是逐个比较的参考实现（每写入一个键都把已有的键扫一遍）：查表的结果必须与它逐个键相同。
 func dedupeKeysReference(v any) any {
 	switch x := v.(type) {
 	case []any:
@@ -139,7 +139,7 @@ func TestUnitDedupeKeysRule(t *testing.T) {
 }
 
 // 随机 400 个对象（键带大小写变体、有嵌套、有完全重复的键、有空键、有转小写之后相同的不同写法）：
-// 查表的写法与改之前的写法结果逐个键相同。
+// 查表的写法与参考实现的结果逐个键相同。
 func TestUnitDedupeKeysMatchesReference(t *testing.T) {
 	rng := rand.New(rand.NewSource(20261212))
 	for round := 0; round < 400; round++ {
@@ -157,7 +157,7 @@ func TestUnitDedupeKeysMatchesReference(t *testing.T) {
 	}
 }
 
-// 键很多的时候不再是平方级：十万个键（一个 1 MiB 左右的 JSON 对象就有这么多）只给宽松的时间上限。
+// 键很多的时候不能是平方级：十万个键（一个 1 MiB 左右的 JSON 对象就有这么多）只给宽松的时间上限。
 func TestUnitDedupeKeysManyKeys(t *testing.T) {
 	const keys = 100000
 	obj := NewObject()

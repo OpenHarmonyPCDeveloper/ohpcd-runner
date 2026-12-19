@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -274,8 +274,26 @@ func TestBuildLabels(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
-	if got := buildLabels("HarmonyOS", "ARM64", nil); len(got) != 3 || got[1] != (agentLabel{"HarmonyOS", "system"}) || got[2] != (agentLabel{"ARM64", "system"}) {
+	if got := buildLabels("HarmonyOS", "ARM64", nil); len(got) != 3 || got[1] != (agentLabel{"HarmonyOS", "user"}) || got[2] != (agentLabel{"ARM64", "system"}) {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// 操作系统标签：官方的三个名字算缺省标签（名字不分大小写），别的名字算自定义标签。
+func TestOSLabelType(t *testing.T) {
+	for name, want := range map[string]string{
+		"Linux": "system", "macOS": "system", "WINDOWS": "system", "linux": "system",
+		"HarmonyOS": "user", "harmonyos": "user", "": "user",
+	} {
+		if got := osLabelType(name); got != want {
+			t.Errorf("osLabelType(%q) = %q，应为 %q", name, got, want)
+		}
+	}
+	// 鸿蒙工位登记的标签里没有 Linux：runs-on: linux 选不中它。
+	for _, l := range buildLabels("HarmonyOS", "ARM64", []string{"ohpcd"}) {
+		if strings.EqualFold(l.Name, "linux") {
+			t.Fatalf("鸿蒙工位不该带 Linux 标签：%+v", l)
+		}
 	}
 }
 

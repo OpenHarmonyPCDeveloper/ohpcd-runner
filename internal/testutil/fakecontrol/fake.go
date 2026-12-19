@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -58,7 +58,7 @@ type TaskState struct {
 	Returns       [][]byte
 	Approvals11   []protocol.RequestApprovalBody
 	LeaseReleased bool
-	// 协议次版本 1.2（直连取源码，PROTOCOL §3.23）：换取限时下载地址、经控制面转发取源码包各被调用了几次
+	// 直连取源码（PROTOCOL §3.23）：换取限时下载地址、经控制面转发取源码包各被调用了几次
 	SourceTickets    int
 	SourceArchiveHit int
 }
@@ -114,7 +114,7 @@ type Server struct {
 	// ClaimDelay 认领接口的人为延迟
 	ClaimDelay <-chan struct{}
 	// LongPoll：支持认领长轮询（PROTOCOL §3.2 的 wait_ms）——没有任务时把请求挂到有任务入队或等满为止，
-	// 回空应答时带 claim_wait_ms。缺省关闭 = 旧控制面的行为：立刻回空、不带这个字段
+	// 回空应答时带 claim_wait_ms。缺省关闭：立刻回空、不带这个字段（不支持长轮询的控制面就是这样）
 	LongPoll bool
 	wake     chan struct{} // Enqueue 时叫醒在等的长轮询
 
@@ -147,11 +147,11 @@ type Server struct {
 	artifacts        map[string]map[string]*ArtifactReply // 任务编号 → 子任务编号 → 产物
 	workerByHost     map[string]string
 
-	// 协议次版本 1.2（直连取源码，PROTOCOL §3.23）。处理协程在锁内读它们，测试线程要改请走 Configure。
+	// 直连取源码（PROTOCOL §3.23）。处理协程在锁内读它们，测试线程要改请走 Configure。
 	// SourceTicketReply 非 nil 时 source-ticket 回它；nil 时回 502 upstream_error（托管平台暂时取不到下载地址）。
 	// SourceArchive 非 nil 时 /source/archive 回这些字节（application/gzip）；nil 时回 404 source_unavailable。
 	// 故障注入（Always / Once）对这两个操作同样有效，键分别是 source-ticket 与 archive；
-	// 注入的状态码配 FailCode 里给的错误码（操作名 → code；没有这一项时同从前，按状态码现编一个）。
+	// 注入的状态码配 FailCode 里给的错误码（操作名 → code；没有这一项时按状态码取一个）。
 	SourceTicketReply *protocol.SourceTicket
 	SourceArchive     []byte
 	FailCode          map[string]string
@@ -627,7 +627,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/runners/tasks/"), "/"), "/")
 	artifact := len(parts) == 3 && parts[1] == "resume-artifacts"
-	sourceArchive := len(parts) == 3 && parts[1] == "source" && parts[2] == "archive" // 协议次版本 1.2 之前就有的取源码包接口
+	sourceArchive := len(parts) == 3 && parts[1] == "source" && parts[2] == "archive" // 经控制面转发取源码包的接口（PROTOCOL §3.15）
 	if len(parts) != 2 && !artifact && !sourceArchive {
 		write(w, 404, nil, "not_found", "")
 		return
@@ -700,7 +700,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		if s.AskState != "" {
 			state, taskStatus = s.AskState, "dead_letter"
 		}
-		// 从这一刻起租约不再属于工位（规格第 5 节）
+		// 从这一刻起租约不再属于工位（PROTOCOL §3.17）
 		st.LeaseReleased = state == "open" || state == "auto_rejected"
 		reply := map[string]any{"question_id": "q-" + strconv.Itoa(len(st.Asks)), "state": state, "task_status": taskStatus, "deadline_at": "2099-01-01T00:00:00Z"}
 		if s.TreeNoState {
@@ -713,7 +713,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			write(w, 409, nil, "no_open_delegation", "任务没有未结束的委派，应当走 /result")
 			return
 		}
-		st.LeaseReleased = true // 租约就此结束（规格第 7 节）
+		st.LeaseReleased = true // 租约就此结束（PROTOCOL §3.19）
 		write(w, 200, map[string]any{"task_status": "waiting_children", "open_children": 2}, "", "")
 	case "request-approval":
 		var in protocol.RequestApprovalBody
@@ -748,7 +748,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		write(w, 200, reply, "", "")
-	/* ───────── 1.0 ───────── */
+	/* ───────── 任务级接口（PROTOCOL §3.3–3.11、§3.14） ───────── */
 	case "start":
 		st.Started = true
 		write(w, 200, map[string]any{"status": "running"}, "", "")
@@ -770,7 +770,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			status = s.ResultStatus
 		}
 		if status == "waiting_children" {
-			st.LeaseReleased = true // 还有未结束的委派：转去等子任务，租约就此结束（规格第 7 节）
+			st.LeaseReleased = true // 还有未结束的委派：转去等子任务，租约就此结束（PROTOCOL §3.7）
 		}
 		write(w, 200, map[string]any{"status": status}, "", "")
 	case "fail":
@@ -811,7 +811,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		st.LLMKeyHit++
 		write(w, 200, protocol.LLMKey{Key: "sk-live-" + randHex(8), KeyID: "key-1"}, "", "")
-	/* ───────── 协议次版本 1.2：直连取源码（PROTOCOL §3.23） ───────── */
+	/* ───────── 直连取源码：换限时下载地址（PROTOCOL §3.23） ───────── */
 	case "source-ticket":
 		st.SourceTickets++
 		if s.SourceTicketReply != nil {
@@ -846,7 +846,7 @@ func (s *Server) authOK(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// failCode：故障注入回的状态码配哪个错误码（协议次版本 1.2 起 FailCode 可以指定；没有指定时同从前）。
+// failCode：故障注入回的状态码配哪个错误码（FailCode 指定了就用它；没有指定时按状态码取一个）。
 func (s *Server) failCode(op string, status int) string {
 	if c := s.FailCode[op]; c != "" {
 		return c

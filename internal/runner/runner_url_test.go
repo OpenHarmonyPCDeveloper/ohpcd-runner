@@ -1,10 +1,10 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package runner
 
-// 控制面地址里的用户信息（安全审计 R-06）。配置里的地址现在不许带用户名与口令（config.Validate 会拒绝），这里查的是兜底：
+// 控制面地址里的用户信息。配置里的地址现在不许带用户名与口令（config.Validate 会拒绝），这里查的是兜底：
 // 配置对象或旧的身份记录里如果还带着口令的地址，状态输出、日志、标准错误里都不能出现口令，续期一次之后身份记录里也不再有它。
 // 用例里的口令是占位值，不是真实口令。
 

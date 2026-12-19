@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -16,7 +16,7 @@ import (
 	"testing"
 )
 
-// 协议 1.1 新增的端点与类型（PROTOCOL.md §3.16–3.21）：只增加，1.0 的方法原样不动。
+// 协议 1.1 的端点与类型（PROTOCOL.md §3.16–3.21）：与 1.0 兼容，1.0 的方法原样不动。
 
 func TestTreeEndpointsSendRawBodies(t *testing.T) {
 	type seen struct {
@@ -506,7 +506,7 @@ func TestProtocol11LenientDecoding(t *testing.T) {
 	if ans.Kind != "answer" || ans.Question == nil || len(ans.Question.Options) != 2 || ans.Answer == nil || ans.Answer.Value == nil || *ans.Answer.Value != "b" {
 		t.Errorf("解出来的内容不对：%+v", ans)
 	}
-	// 新字段写坏了：解出零值并记下原因，不让整个认领应答解码失败。
+	// resume 写坏了：解出零值并记下原因，不让整个认领应答解码失败。
 	// （JSON 本身有语法错误——括号没闭合之类——不在此列：那种应答整体就解不出来，与 1.0 一样按控制面的坏应答处理）
 	for _, bad := range []string{
 		`{"kind":"children","children":[{"task_id":42}]}`,
@@ -551,7 +551,7 @@ func TestProtocol11LenientDecoding(t *testing.T) {
 		t.Errorf("空对象：%+v %v %v", p, err, p.Problem())
 	}
 
-	// 认领应答：不带新字段（1.0 的控制面）与带新字段都解得出来；resume 在顶层
+	// 认领应答：不带 1.1 的字段（1.0 的控制面）与带 1.1 的字段都解得出来；resume 在顶层
 	var claim ClaimResponse
 	if err := json.Unmarshal([]byte(`{"task":{"task_id":"t1","type":"ci.job"},"lease":{"fencing_token":7}}`), &claim); err != nil || claim.Task.Tree != nil || claim.Task.Protocol != nil || claim.Resume != nil {
 		t.Errorf("1.0 的认领应答：%+v %v", claim, err)

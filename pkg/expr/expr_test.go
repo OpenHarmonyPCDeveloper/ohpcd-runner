@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -289,7 +289,7 @@ func TestCorpusCopyInSync(t *testing.T) {
 	canonical := mustReadCorpus()
 	for name, path := range corpusCopies() {
 		if _, err := os.Stat(path); err != nil {
-			continue // 拆成两个仓之后这个仓里就没有那一份了
+			continue // 控制面的副本不在这个仓里时跳过
 		}
 		copy, err := os.ReadFile(path)
 		if err != nil {

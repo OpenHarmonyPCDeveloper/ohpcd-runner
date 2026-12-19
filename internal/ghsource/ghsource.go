@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -33,6 +33,8 @@ import (
 const CompatVersion = "2.339.0"
 
 // 缺省的系统标签与架构标签：与官方客户端的写法一致（Linux / macOS / Windows，X64 / ARM64）。
+// 这是调用方没有另给系统标签时的兜底；命令行的缺省值按构建与机器定（鸿蒙电脑的构建是 HarmonyOS），
+// 见 cmd/ohpcd-runner 的 defaultOSLabel。
 const (
 	DefaultOSLabel   = "Linux"
 	DefaultArchLabel = "X64"

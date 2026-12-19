@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -83,8 +83,8 @@ var budgetCases = []budgetCase{
 	{"混排模板：多一个字符", budgetTail, true, strings.Repeat(budgetPart, 15) + strings.Replace(budgetPart, "a.q", "a.tail", 1) + "x", nil, "output"},
 	{"混排模板：多一个片段", budgetQuarter, true, strings.Repeat(budgetPart, 16), nil, "output"},
 
-	// 审查报告里的写法：许多个「结果正好 1 MiB」的运算串在一起。以前每个运算都把 1 MiB 的字符串真正拼出来，
-	// 现在第 5 个运算就到了总预算
+	// 许多个「结果正好 1 MiB」的运算串在一起：每个运算都把 1 MiB 的字符串真正拼出来，
+	// 第 5 个运算就到了总预算
 	{"许多个各返回 1 MiB 的运算串在一起", budgetQuarter, false, budgetChain(677, "format('{0}{0}{0}{0}', a.q)"), nil, "output"},
 }
 
@@ -245,8 +245,8 @@ func TestUnitBudgetIsPerEvaluation(t *testing.T) {
 	}
 }
 
-// 审查报告里的写法：677 个「结果正好 1 MiB」的 format 用 && 串起来（没有超过长度上限）。以前每个运算都把 1 MiB 的
-// 字符串真正拼出来；现在第 5 个运算就到了总预算。只给宽松的时间上限，慢机器上也不该误报。
+// 677 个「结果正好 1 MiB」的 format 用 && 串起来（没有超过长度上限）：每个运算都把 1 MiB 的字符串真正拼出来，
+// 第 5 个运算就到了总预算。只给宽松的时间上限，慢机器上也不该误报。
 func TestUnitOutputBudgetStopsEarly(t *testing.T) {
 	src := budgetChain(677, "format('{0}{0}{0}{0}', a.q)")
 	if len(src) > MaxLength {

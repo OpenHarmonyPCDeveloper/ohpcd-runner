@@ -11,7 +11,7 @@
 | 任务目录 | 工作目录后端是 `<work-root>/task-<任务ID>`；bwrap 后端的任务进程只看得到沙箱里的 `/work`。步骤的 `cwd`、`working-directory` 只能写任务目录内的相对路径 |
 | 任务目录之外 | 任务进程看不到工位的状态目录与 Runner 自己的文件；`strong` 工位的沙箱里只有 `/work` 与 `/tmp`（tmpfs）可写，没有网络 |
 | 描述符 3 | bwrap 后端下，任务进程多看到一个打开的描述符（3 号）：Runner 用它确认沙箱已经启动，作业不需要处理它 |
-| 清理 | 任务结束时，不论成败，删除任务目录与辅助目录，并结束这个任务留下的进程 |
+| 清理 | 任务结束时，不论成败，删除任务目录与辅助目录，并结束这个任务留下的进程。目录删不掉时，Runner 先把里面各层目录的权限补回来（作业可以把目录改成连属主自己也读不了的样子），再删一次，并快速重试几次（共等待 7 秒），不影响任务的结论；仍然删不掉时，这个工位暂停接新任务，每隔 30 秒再删一次；再清 3 轮仍然删不掉的目录被改名（`leftover-…`）挪到一边，工位恢复接任务，改过名字的目录留在磁盘上，等人工删除。这些规则只对控制面的任务生效；以 GitHub 为任务来源时只删一次，删不掉只记一条告警 |
 | `.home/`、`tmp/` | 工作目录后端下任务的 `HOME` 与 `TMPDIR`。给了 `--task-home` 时改用它下面的目录 |
 | `.ohpcd-ci/steps/` | `ci.actions` 写出的步骤脚本 |
 | `.ohpcd-ci/file-commands/` | `ci.actions` 的四个文件命令文件，每步一套：`set_env_<序号>`、`set_output_<序号>`、`add_path_<序号>`、`step_summary_<序号>` |
@@ -54,7 +54,7 @@
 | `GITHUB_ENV`、`GITHUB_OUTPUT`、`GITHUB_PATH`、`GITHUB_STEP_SUMMARY` | 这一步四个文件命令文件的绝对路径 |
 | `GITHUB_EVENT_PATH` | `.ohpcd-ci/event.json` 的绝对路径；作业没有事件时不设 |
 | `GITHUB_WORKSPACE` | 工作目录的绝对路径 |
-| `RUNNER_OS`、`RUNNER_ARCH`、`RUNNER_NAME` | `Linux`、`Windows` 或 `macOS`；`X64`、`ARM64`、`ARM` 或 `X86`；工位登记的主机名 |
+| `RUNNER_OS`、`RUNNER_ARCH`、`RUNNER_NAME` | `Linux`、`Windows`、`macOS` 或 `HarmonyOS`（鸿蒙电脑的构建报 `HarmonyOS`）；`X64`、`ARM64`、`ARM` 或 `X86`；工位登记的主机名 |
 | `RUNNER_ENVIRONMENT`、`RUNNER_TEMP` | `self-hosted`；`.ohpcd-ci/tmp` |
 | `GITHUB_EVENT_NAME`、`GITHUB_JOB`、`GITHUB_REF`、`GITHUB_REF_NAME`、`GITHUB_REF_TYPE`、`GITHUB_REF_PROTECTED`、`GITHUB_SHA` | 取自 `github` 上下文的同名字段，上下文里没有的不设 |
 | `GITHUB_REPOSITORY`、`GITHUB_REPOSITORY_ID`、`GITHUB_REPOSITORY_OWNER`、`GITHUB_REPOSITORY_OWNER_ID`、`GITHUB_RUN_ID`、`GITHUB_RUN_NUMBER`、`GITHUB_RUN_ATTEMPT` | 同上 |
@@ -71,6 +71,7 @@
 |---|---|
 | 脚本 | `run` 先写成脚本文件再交给 shell。不写 `shell` 时是 `bash -e {0}`，没有 `bash` 退到 `sh -e {0}` |
 | 可写的 `shell` | `bash`（另加 `--noprofile --norc -o pipefail`）、`sh`、`pwsh`、`powershell`、`python`；自定义写法必须含 `{0}`。`cmd` 不支持，作业一步都不跑 |
+| `pwsh` 或 `powershell` 步骤的退出码 | 脚本经命令行以点加载（dot-source）的方式执行，与官方 runner 的做法相同。脚本里的 `exit` 语句让进程以 `1` 退出，不管它写的是几。在 GitHub 托管的 Windows 机器上，官方 runner 对这样的步骤同样报告 `Process completed with exit code 1.` |
 | 上限 | 一个作业最多 100 步；单个脚本最长 256 KiB；环境变量合计超过 1024 KiB 时进程起不来 |
 | `action.yml` | 只认常见的 YAML 写法（块映射、块序列、引号标量、块标量、流式集合、注释）；锚点与别名、标签、多文档、制表符缩进报错；文件上限 1 MiB，嵌套上限 64 层 |
 | 服务变量（GitHub 任务来源） | 用 GitHub 任务来源时，每一步的进程还拿到官方客户端从作业消息里取出的服务变量：`ACTIONS_ID_TOKEN_REQUEST_URL`、`ACTIONS_ID_TOKEN_REQUEST_TOKEN` 每一步都有；`ACTIONS_RUNTIME_URL`、`ACTIONS_RUNTIME_TOKEN`、`ACTIONS_RESULTS_URL`、`ACTIONS_CACHE_URL`、`ACTIONS_CACHE_SERVICE_V2`、`ACTIONS_CACHE_MODE` 只在运行 JavaScript 动作的步骤里有；`ACTIONS_ORCHESTRATION_ID` 在 GitHub 一侧的开关打开时才有，每一步都有。它们排在步骤 `env` 之后，步骤自己写的同名变量盖不过；只进进程环境，不进 `env` 上下文。官方的 `actions/upload-artifact`、`actions/cache` 靠它们工作，还没有用这个 runner 对着 GitHub 实际运行过；JavaScript 动作要求 runner 上有 `node` |

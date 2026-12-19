@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -343,7 +343,7 @@ func TestChannelModeStateDirHasNoTokenFile(t *testing.T) {
 }
 
 // 通道空闲时（对端连着、什么都不发）Broken() 必须立刻返回：空闲监视此时正拿着通道的使用权阻塞在读上，
-// 而主循环每次认领之前都要问一次「通道断了没有」。这里曾经会一直等下去——认领停住、领到的任务不开始。
+// 而主循环每次认领之前都要问一次「通道断了没有」。Broken() 不能去等通道的使用权——那样认领会停住、领到的任务不开始。
 func TestBrokenDoesNotBlockWhileIdle(t *testing.T) {
 	a, b := NewPipe()
 	app := startApp(t, b, nil)
@@ -389,8 +389,8 @@ func TestBrokenDoesNotBlockWhileIdle(t *testing.T) {
 
 // 通道使用权的交接不能把请求卡死。一次请求刚结束，空闲监视立刻接手通道（拿着使用权、阻塞在读上）；
 // 如果恰好在这一刻又来了请求，请求方靠「把读的期限设到过去」叫醒它，这个叫醒不能丢：
-// 丢了的话，请求方等使用权、空闲监视等对端发东西，谁也不动。2026-12-10 在 Linux 上见过一次——
-// Runner 卡在启动时的第一个请求上，一直没有开始认领任务。
+// 丢了的话，请求方等使用权、空闲监视等对端发东西，谁也不动——Runner 卡在启动时的第一个请求上，
+// 一直不开始认领任务。
 // 这里连续发很多个请求（每个请求都要经过一次交接），任何一个请求迟迟不返回都算失败。
 func TestWatchHandoffNeverStallsRequests(t *testing.T) {
 	a, b := NewPipe()

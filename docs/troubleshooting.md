@@ -42,7 +42,7 @@ Every other message that starts with `配置错误：` comes from a value that i
 | Log keyword (as written) | Cause | What to do |
 |---|---|---|
 | `需要注册票据：没有一次性票据（--ticket-file / OHPCD_RUNNER_TICKET）` | There is no usable identity and no ticket | Write the ticket to the file that `--ticket-file` points to. The service installed by the install scripts reads `ticket.txt` under the state directory, with the worker user as owner and mode `0600` |
-| `需要注册票据：读取注册票据失败：...` | The ticket file cannot be read | Check the path, the owner and the permissions |
+| `需要注册票据：读取注册票据失败：...` | The ticket file cannot be read, or it does not meet the conditions: it is not a regular file (`登记票据文件不是普通文件`), it is larger than 4 KiB (`登记票据文件太大`), or on a Unix-like system group or others may read or write it (`登记票据文件的权限太宽`) | Put the ticket into a regular file of at most 4 KiB with mode `0600`, owned by the account that runs the Runner. Check the path as well |
 | `需要注册票据：票据被控制面拒绝（...）` | The ticket is not valid, has expired, or was not issued for this hostname | Issue a new one. When the hostname is already registered with the control plane, the ticket must be issued for this hostname |
 | `需要注册票据：工位应用没有经身份通道给出一次性票据` | In identity-channel mode, the host application did not provide a ticket | Check the host application |
 | `需要重新登记工位：登记参数已变化（主机名 / OS / 协议版本 / 隔离级别 / 任务类型 / 能力 / 并发）` | One of these registration parameters has changed | Change it back, or register again with a ticket |
@@ -137,8 +137,8 @@ The messages of `github register` and `github forget` are written to standard er
 | `无法把 Runner 进程设成不可转储（...），不启动` | The long-lived private key of the registration could be read from the memory of the Runner process | Look at the reason in the message. Only when this is acceptable for this machine, set `OHPCD_RUNNER_DUMPABLE=1` |
 | `工作目录后端：作业进程与 Runner 是同一个系统用户，作业进程读得到本机的 GitHub 登记` | A warning printed at startup: `github run` uses the `workspace` backend | Nothing to do when only workflows you trust run here. Otherwise give `--isolation strong` |
 | `Resource not accessible by integration` (in the check-out step on GitHub) | The job token may not read the repository | Add `permissions: contents: read` to the workflow |
-| `作业用了这一版不支持的写法：作业要求在容器里运行（作业容器或服务容器），这台工位不支持容器` | The job asks for a job container or service containers. The job fails in the "Set up job" step on GitHub | Containers are not supported. Change the workflow |
-| `作业用了这一版不支持的写法：第 N 步是后台步骤，这一版的执行器不支持` | The job has a step that runs in the background. The job fails in the "Set up job" step on GitHub | Remove the background step from the workflow |
+| `作业用了执行器还不支持的写法：作业要求在容器里运行（作业容器或服务容器），这台工位不支持容器` | The job asks for a job container or service containers. The job fails in the "Set up job" step on GitHub | Containers are not supported. Change the workflow |
+| `作业用了执行器还不支持的写法：第 N 步是后台步骤，执行器还不支持` | The job has a step that runs in the background. The job fails in the "Set up job" step on GitHub | Remove the background step from the workflow |
 | `等待正在跑的作业结束没有等到：它的结果可能没有报上去` | `github run` was stopped while a job was running, and the job did not end in time | The job stays without a result on GitHub. Run the workflow again |
 | `已清理上一次运行留下的作业` | The previous `github run` was ended while a job was running | This is a notice. Nothing to do |
 
@@ -172,9 +172,11 @@ A job stays queued and does not start, and the log of the Runner says nothing: o
 | `task 作业日志没有上传（不影响任务结论）` | The job log was not written, or was not uploaded | The job conclusion is not affected, and the output tail of each step is still in the result file. Use the `error` field to examine disk and network |
 | `续期后的身份保存失败，下个节拍重试` | The renewal succeeded, but the new identity cannot be written to the state directory | Check the free disk space and the directory permissions |
 | `task 失败未能上报（控制面不可达 / 令牌失效）——租约到期后由控制面回收` | The task failed, but the report was not delivered | No retry is needed. The control plane reclaims the task when the lease expires |
+| `有目录没能清掉：清掉之前工位不接新任务，之后会隔一段时间再清一次`, `目录仍然没能清掉，稍后再清` | After a task ended, its task directory or auxiliary directory could not be removed. Until it is gone the worker takes no new tasks; the Runner tries again every 30 seconds | The line and the event `cleanup_pending` carry the path and the reason. Usually the job has left something in the directory that stops the removal, for example permissions that the Runner cannot restore. After three more rounds without success the directory is set aside (next row). With GitHub as the task source the directory is removed once, and only a warning is logged (`GitHub 作业的任务目录没有清干净`) |
+| `目录再清了几轮仍然删不掉：已改名挪到一边，工位恢复接任务...` | The directory could not be removed in three more rounds and was renamed; its new name starts with `leftover-`. It stays on the disk | Make sure nothing in it is needed, then delete it by hand. When even the renaming fails, the line ends with `改名挪到一边也没有做成：清掉之前工位不接新任务`, and the worker takes no tasks until the directory has been removed by hand |
 | `旧的身份文件改名留底失败` | After the control plane address changed, the old identity file could not be renamed | Running is not affected. When the state directory cannot be written to, follow the second row above |
 
-<!-- Source: internal/task/task.go, internal/runner/runner.go, pkg/logx/logx.go -->
+<!-- Source: internal/task/task.go, internal/runner/runner.go, internal/runner/cleanup.go, internal/ghjob/ghjob.go, pkg/logx/logx.go -->
 
 ## Related documents
 

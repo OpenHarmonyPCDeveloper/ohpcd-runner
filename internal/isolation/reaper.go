@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -135,7 +135,8 @@ func (b *WorkspaceBackend) registrySnapshot() (map[int]bool, bool) {
 // Runner 在任务进行中被结束时（工位应用更新、被系统回收），任务目录和作业进程都留在原地，之后没有人清理。
 // 这一遍处理工作目录里名字以 task- 开头的每一项：是目录的，先结束工作目录在它之下的进程（与任务结束时的
 // 第二层相同，非 Linux 平台上只删目录），再删掉；是符号链接的只删链接，不顺着链接去找进程，也不删它指向的地方。
-// 真实路径不在工作目录之下的目录同样只删、不按它找进程。不碰名字不是这样开头的项。
+// 真实路径不在工作目录之下的目录同样只删、不按它找进程。不碰名字不是这样开头的项——上一回运行时删不掉、被改名挪到一边的项
+// （leftover- 开头）除外：工作目录里有标记文件时，这一遍顺手再删一次它。
 //
 // 同一时间应当只有一个 Runner 在用这个工作目录：上一个 Runner 进程其实还在运行时（比如工位应用重新启动了、旧进程没有被结束），
 // 它正在运行的那个任务会被这一遍打断。
@@ -145,9 +146,12 @@ func (b *WorkspaceBackend) SweepStale() SweepResult { return sweepStale(b.workRo
 
 // SweepResult 是 SweepStale 的结果。
 type SweepResult struct {
-	Directories int // 删掉的项（任务目录、辅助目录；是符号链接的也算一项）
+	Directories int // 删掉的项（任务目录、辅助目录；是符号链接的也算一项；改名挪到一边的项删掉了也记在这里）
 	Processes   int // 结束的进程
 	Skipped     int // 看不出是本 Runner 建的、没有动的项（工作目录里没有标记文件时才有，见 sweepStale）
+	// Failed 是删了却仍然在的项与原因（PROTOCOL §3.25）：调用方把它们交给 Runner，隔一段时间再清
+	// （RemoveStale）；在它们清掉之前工位处于「清理未完成」，不接新任务。
+	Failed []SweepLeft
 }
 
 const (
@@ -186,13 +190,20 @@ func claimWorkRoot(workRoot string) {
 //
 // 工作目录里有标记文件时，以 task- 开头的项都当作本 Runner 建的。没有标记文件时（工作目录指到了别的目录上，或者是升级
 // 之前留下的工作目录）只清看得出是作业目录的项，其余的记在 Skipped 里、不动；这一遍没有碰到这样的项时补上标记文件。
+//
+// 删了却仍然在的项记在 Failed 里：这一遍不重试，由调用方交给 Runner 隔一段时间再清。
+//
+// 以 leftover- 开头的项（isolation.SetAsidePrefix：上一回运行时删不掉、被 Runner 改名挪到一边的目录）在工作目录有标记文件时
+// 顺手再删一次：删掉了算进 Directories，删不掉不算失败——它们不占任务目录的名字，不影响工位接任务。
 func sweepStale(workRoot string, underRoot func(real string) bool) SweepResult {
 	var res SweepResult
 	ents, err := os.ReadDir(workRoot)
 	if err != nil {
 		return res
 	}
+	marked := true
 	if _, err := os.Stat(filepath.Join(workRoot, workRootMark)); err != nil {
+		marked = false
 		names := make(map[string]bool, len(ents))
 		for _, e := range ents {
 			names[e.Name()] = true
@@ -211,6 +222,12 @@ func sweepStale(workRoot string, underRoot func(real string) bool) SweepResult {
 		}
 	}
 	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), SetAsidePrefix) {
+			if marked && RemoveStale(filepath.Join(workRoot, e.Name())) == nil {
+				res.Directories++
+			}
+			continue
+		}
 		if !strings.HasPrefix(e.Name(), "task-") {
 			continue
 		}
@@ -222,10 +239,11 @@ func sweepStale(workRoot string, underRoot func(real string) bool) SweepResult {
 			}
 		}
 		res.Processes += killUnder(roots)
-		_ = os.RemoveAll(host)
-		if _, err := os.Lstat(host); os.IsNotExist(err) {
-			res.Directories++
+		if err := RemoveStale(host); err != nil {
+			res.Failed = append(res.Failed, SweepLeft{Path: host, Problem: err.Error()})
+			continue
 		}
+		res.Directories++
 	}
 	return res
 }

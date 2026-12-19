@@ -1,12 +1,12 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
 package task
 
-// 直连取源码（协议次版本 1.2，PROTOCOL §3.23）：认领应答带 source.mode = direct 时，工位自己向代码托管平台取源码，
-// 取不到再按规则退回控制面转发。它是原有取源码做法（source.go 的 run.source，经控制面要归档）前面的一层：
-// 执行器拿到的仍是同一个取源码接口（executor.SourceFetcher），调用它的那一行不用改。
+// 直连取源码（PROTOCOL §3.23）：认领应答带 source.mode = direct 时，工位自己向代码托管平台取源码，
+// 取不到再按规则退回控制面转发。它包在经控制面转发取源码的做法（source.go 的 run.source）外面：
+// 执行器拿到的仍是同一个取源码接口（executor.SourceFetcher），不关心这一次是哪一种取法。
 //
 // 两种取法共用的规矩：地址只收 https、不带用户名口令，主机名（连端口）必须在允许名单里（defaultSourceHosts，工位可以追加）——
 // 地址来自控制面，这一步却在宿主侧、有网络，名单限定它最多让工位向哪几台主机发请求。不在名单里按「直连取不到」处理
@@ -214,10 +214,10 @@ func sourceReason(text string) string {
 	return strings.TrimSpace(logx.Clip(strings.Join(strings.Fields(text), " "), maxSourceErrorChars))
 }
 
-/* ───────── 取源码的入口：直连是原有做法前面的一层 ───────── */
+/* ───────── 取源码的入口：直连包在经控制面转发的外面 ───────── */
 
 // fetchSource 是交给执行器的取源码通道（PROTOCOL §3.15、§3.23）。认领应答没有要求直连（没有 source，
-// 或 mode 不是 direct）时原样走 run.source——经控制面转发，与改动前完全一致。
+// 或 mode 不是 direct）时原样走 run.source——经控制面转发。
 func (r *run) fetchSource(ctx context.Context, taskID string, spec executor.SourceSpec) (io.ReadCloser, int64, error) {
 	if ctx == nil {
 		ctx = r.abort
@@ -242,7 +242,7 @@ func (r *run) fetchSource(ctx context.Context, taskID string, spec executor.Sour
 		return nil, -1, fault.fatal
 	}
 	if fault.reject {
-		// 平台说没有这个提交（404 / 410），或取回的内容核对不过：与现状一致，这一步失败，不退回
+		// 平台说没有这个提交（404 / 410），或取回的内容核对不过：这一步失败，不退回
 		r.src.note(protocol.ResultSource{Mode: protocol.SourceModeDirect, Method: method}, fault.reason, false)
 		r.log.Warn("task 直连没有取到源码：托管平台的明确回答，这一步失败", r.kv("method", method, "reason", fault.reason)...)
 		return nil, -1, executor.Fail("托管平台没有给出源码：" + fault.reason)
@@ -259,7 +259,7 @@ func (r *run) fetchSource(ctx context.Context, taskID string, spec executor.Sour
 	return r.relaySource(ctx, taskID, spec, fault)
 }
 
-// relaySource 经控制面转发取源码包：就是原来的 run.source，外面记下「实际上怎么取的」。
+// relaySource 经控制面转发取源码包：调用 run.source，外面记下「实际上怎么取的」。
 // fell 非 nil 表示这一次是直连失败后的退回。读的时候顺手算摘要、数字节，控制面可以据此核对转发的流量。
 func (r *run) relaySource(ctx context.Context, taskID string, spec executor.SourceSpec, fell *directFault) (io.ReadCloser, int64, error) {
 	rec := protocol.ResultSource{Mode: protocol.SourceModeRelay, Method: protocol.SourceMethodControl}
@@ -534,7 +534,7 @@ func (r *run) directArchive(a *sourceAttempt, rawURL string) (*fetched, *directF
 			continue
 		}
 		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
-			// 提交不存在或已无权访问：与现状一致，这一步判为失败，不退回
+			// 提交不存在或已无权访问：这一步判为失败，不退回
 			resp.Body.Close()
 			return nil, &directFault{reason: fmt.Sprintf("托管平台返回 HTTP %d", resp.StatusCode), reject: true, may: a.may}
 		}

@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -300,7 +300,7 @@ func TestClaimCadenceDefaults(t *testing.T) {
 	}
 }
 
-// 控制面地址的协议规则（安全复查 R5-07）：本机（回环地址）上的 http 与 https 都可以；不在本机的控制面必须用 https——
+// 控制面地址的协议规则：本机（回环地址）上的 http 与 https 都可以；不在本机的控制面必须用 https——
 // 注册票据与工位令牌都是发给它的，明文传输等于把它们交给路上看得到流量的人。明文 http 只有在明确放行
 // （AllowInsecureHTTP：--allow-insecure-http 或 OHPCD_RUNNER_ALLOW_INSECURE_HTTP=1）时才通过，这时 Validate 记下
 // InsecureHTTP（启动时据此打警告）。放行开关对 https 与本机地址没有影响。
@@ -383,7 +383,7 @@ func TestControlURLScheme(t *testing.T) {
 	}
 }
 
-// 控制面地址里不能带用户名与口令（安全审计 R-06）：带着就是配置错误，status / self-check（不要求填地址）带了同样拒绝；
+// 控制面地址里不能带用户名与口令：带着就是配置错误，status / self-check（不要求填地址）带了同样拒绝；
 // 放行明文 http 的开关管不到它，地址前后多几个空白也绕不过去。报错里说清楚地址该怎么写，不回显地址。
 func TestControlURLRejectsUserInfo(t *testing.T) {
 	const (

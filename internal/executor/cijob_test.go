@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -16,8 +16,8 @@ import (
 	"github.com/OpenHarmonyPCDeveloper/ohpcd-runner/pkg/protocol"
 )
 
-// 回归（2026-12-03）：步骤失败时进审计的 stdout_tail / stderr_tail 要是输出的**尾部**——报错信息在最后几行。
-// 原来用的是留头的截法，输出一超过 2000 字节，恰好把报错截掉、留下一屏噪音。
+// 步骤失败时进审计的 stdout_tail / stderr_tail 要是输出的**尾部**——报错信息在最后几行：留头的截法在输出
+// 一超过 2000 字节时恰好把报错截掉、留下一屏噪音。
 func TestCIJobFailureDetailKeepsTailOfOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("ci.job 的步骤要 /bin/sh：只在 Linux 上跑")

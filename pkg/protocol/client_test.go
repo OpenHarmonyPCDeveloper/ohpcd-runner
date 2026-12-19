@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -91,7 +91,7 @@ func TestClientSendsProtocolShapes(t *testing.T) {
 		t.Errorf("认领请求不对：%+v", *rec)
 	}
 	if strings.Contains(string(rec.body), "wait_ms") {
-		t.Errorf("没开长轮询时认领体不该带 wait_ms（与旧版本逐字节一致）：%s", rec.body)
+		t.Errorf("没开长轮询时认领体不该带 wait_ms：%s", rec.body)
 	}
 
 	id, f := claim.Task.TaskID, claim.Lease.FencingToken

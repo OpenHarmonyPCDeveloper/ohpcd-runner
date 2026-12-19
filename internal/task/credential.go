@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -129,7 +129,7 @@ func (r *run) credentialRejectedResult() *Result {
 }
 
 // stepCountingBackend 包在隔离后端外面：执行器每启动一步，就记下「这个任务启动过作业步骤」。
-// 隔离方式（进程、权限、系统调用过滤）都还是原来那个后端的，这里只多数一步。
+// 隔离方式（进程、权限、系统调用过滤）都还是被包着的那个后端的，这里只多数一步。
 type stepCountingBackend struct {
 	isolation.Backend
 	ran *atomic.Bool

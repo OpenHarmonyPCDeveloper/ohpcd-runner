@@ -1,4 +1,4 @@
-// Copyright 2026 OpenHarmonyPCDeveloper
+// Copyright 2026 goblinrs
 //
 // SPDX-License-Identifier: Apache-2.0
 
@@ -22,7 +22,7 @@ import (
 
 const testJobToken = "job-token-for-tests"
 
-// 作业令牌进 github.token；没有作业令牌的作业（控制面的任务）取到空串，同从前。
+// 作业令牌进 github.token；没有作业令牌的作业（控制面的任务）取到空串。
 func TestActionsGitHubTokenInContext(t *testing.T) {
 	h := newActionsHarness(t, actionsBasePath(t, "bash"))
 	job := actionsParsed(t, []any{map[string]any{"run": "echo ok"}}, nil)
