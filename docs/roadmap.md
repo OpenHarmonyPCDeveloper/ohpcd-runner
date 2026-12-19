@@ -4,7 +4,7 @@
 
 The roadmap states where the runner stands and what comes next. Items are ordered by priority and carry no dates. The issue tracker of this repository holds the concrete items. When a priority changes, this document changes first.
 
-## Current version: 0.0.3
+## Current version: 0.0.4
 
 What is in place:
 

@@ -112,6 +112,7 @@ One JSON object per line. The fields shared by all events are `event` and `at`.
 |---|---|---|
 | `registered` | The worker is registered | `worker_id`, `hostname`, `isolation` |
 | `ready` | The worker can claim tasks | `worker_id` |
+| `heartbeat` | The main loop of the runner is running. One is written when the loop starts and then every `interval_ms` milliseconds | `worker_id`, `interval_ms` |
 | `token_renewed` | The worker token has been renewed | `expires_at` |
 | `task_started` | A task has started | `task_id`, `task_type` |
 | `task_finished` | A task has ended | `task_id`, `task_type`, `outcome`, `is_infra`, `error`, `conclusion`, `cleaned`, `clean_error` |
@@ -139,13 +140,15 @@ While a task runs, two events are written for each step:
 
 `step` is the name of the step as it is shown, and `step_index` is its number in the list of steps. For a `ci.actions` task the numbers are the same as in the job log: 0 is `Set up job`, the steps of the workflow start at 1, and the last one is `Complete job`. The steps of a `ci.job` task start at 1. An external executor has one step, named after the task type. `conclusion` is one of `success`, `failure`, `cancelled`, `timed_out` and `skipped`, with the GitHub task source as well.
 
+`heartbeat` says that the main loop of the runner is still running. It is written when the loop starts and then every `interval_ms` milliseconds (30000 at present), whether or not the control plane or GitHub can be reached. It is written by the main loop itself, so none is written while the loop hangs: a host application that has received none for several intervals can treat the runner as hung. The event is not written to the transcript of a task or to `runner.log`.
+
 Hosts ignore events and fields that they do not know.
 
 `duplicate_task`: the control plane sends a task again while the same task ID is already running. The Runner does not start a second execution. It emits this event and logs a warning, sends no heartbeat for this claim, claims again after one poll interval, and leaves the task to be reclaimed by the control plane when the lease expires.
 
 `cleaned` in `task_finished` says whether a directory of the task has been left on the worker. When the task directory cannot be removed, the Runner restores the permissions of the directories inside it and retries a few times (7 seconds of waiting in total); the outcome of the task is not affected by this. When the directory still cannot be removed, `cleaned` is `false` and `clean_error` gives the reason, and the Runner writes `cleanup_pending` (`task_id` is present only for a task; for a directory left behind by an earlier run it is left out). From then on the worker claims no new tasks, its heartbeats carry `cleaning: true` and `available: false`, and it tries to remove the directory again every 30 seconds. A directory that is still there after three of these rounds is renamed — its new name starts with `leftover-` — and the Runner writes `cleanup_set_aside`; the renamed directory stays on the disk until someone removes it. When no such directory is left on its list, the Runner writes `cleanup_finished` and claims tasks again. The paths and the error are in `runner.log` as well, with the values held by the redaction table masked. With the GitHub task source the directory is removed once; when that fails only a warning is logged, and none of the three `cleanup_*` events is written.
 
-`github run --events` writes the same shape; `worker_id` is the name of the runner in the saved registration. It uses `ready` (connected to GitHub for the first time), `task_started`, `task_finished`, `seal_unavailable` and `stopped` from the table above, and two more:
+`github run --events` writes the same shape; `worker_id` is the name of the runner in the saved registration. It uses `ready` (connected to GitHub for the first time), `heartbeat`, `task_started`, `task_finished`, `seal_unavailable` and `stopped` from the table above, and two more:
 
 | `event` | Meaning | Other fields |
 |---|---|---|

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-19
+
+### Added
+
+- A `heartbeat` event on standard output. `run --events` and `github run
+  --events` write one when the main loop starts and then every 30 seconds
+  (`worker_id`, `interval_ms`), whether or not the control plane or GitHub can
+  be reached. It is written by the main loop itself, so none is written while
+  the loop hangs: a host application that has received none for several
+  intervals can treat the runner as hung. The event is not written to the
+  transcript of a task or to `runner.log`. See `docs/cli.md`.
+
+### Changed
+
+- `docs/troubleshooting.md` says that the sweep at startup, which ends the
+  processes and removes the task directories left by an earlier run, runs on
+  Linux builds only. On other systems, what an earlier run left behind has to
+  be removed by hand.
+
 ## [0.0.3] - 2026-12-19
 
 ### Added

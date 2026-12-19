@@ -69,6 +69,9 @@ const (
 	renewTaskEvery = time.Minute
 	// renewRequestTimeout：任务结束后的续期请求的时限。
 	renewRequestTimeout = 15 * time.Second
+	// HostHeartbeatInterval：主循环隔多久给宿主应用报一次心跳（heartbeat 事件；Options.HeartbeatEvery 没填时的值）。
+	// GitHub 任务来源的取任务循环报心跳用同一个间隔。
+	HostHeartbeatInterval = 30 * time.Second
 )
 
 // controlDownAfter：控制面调用连续失败满这么久，才发 control_unreachable 告诉宿主。偶发的一次失败下一次就成功了，
@@ -77,7 +80,7 @@ var controlDownAfter = 30 * time.Second
 
 // Event 是工位的状态变化（宿主集成用：`ohpcd-runner run --events` 把它逐行打到 stdout）。
 type Event struct {
-	Event     string    `json:"event"` // registered | ready | token_renewed | task_started | step_started | step_finished | task_finished | cleanup_pending | cleanup_set_aside | cleanup_finished | auth_lost | seal_unavailable | identity_channel_closed | control_unreachable | control_reachable | github_unreachable | github_reachable | duplicate_task | stopped
+	Event     string    `json:"event"` // registered | ready | heartbeat | token_renewed | task_started | step_started | step_finished | task_finished | cleanup_pending | cleanup_set_aside | cleanup_finished | auth_lost | seal_unavailable | identity_channel_closed | control_unreachable | control_reachable | github_unreachable | github_reachable | duplicate_task | stopped
 	At        time.Time `json:"at"`
 	WorkerID  string    `json:"worker_id,omitempty"`
 	Hostname  string    `json:"hostname,omitempty"`
@@ -133,6 +136,8 @@ type Event struct {
 	// Always：这一类事件不带 --events 也打到标准输出（见 cmd/ohpcd-runner 的 assemble）：宿主要据此在界面上提示的那些——
 	// 某个作业步骤没能装上系统调用过滤、身份通道关了、清理未完成（进入、挪到一边、退出）。
 	Always bool `json:"-"`
+	// IntervalMS：heartbeat 事件里的发送间隔（毫秒）。宿主应用按它计算多久收不到下一条算 Runner 卡住。
+	IntervalMS int64 `json:"interval_ms,omitempty"`
 }
 
 // Options 是组装一个 Runner 要的全部组件；New 检查其中必填的几项。
@@ -158,6 +163,8 @@ type Options struct {
 	Stale []isolation.SweepLeft
 	// CleanupRetryEvery：处于「清理未完成」时，隔多久把没清掉的目录再清一次；<= 0 取缺省的 30 秒。测试可以改小。
 	CleanupRetryEvery time.Duration
+	// HeartbeatEvery：主循环隔多久给宿主应用报一次心跳（heartbeat 事件）；<= 0 取 HostHeartbeatInterval。测试可以改小。
+	HeartbeatEvery time.Duration
 }
 
 // Status 是工位当前状态的快照（`ohpcd-runner status`）。
@@ -259,6 +266,12 @@ func (r *Runner) Run(parent context.Context) error {
 		return fatal
 	}
 	r.emit(Event{Event: "ready"})
+	// 宿主心跳：主循环一转起来先报一次，之后每转到这个节拍报一次。宿主应用超过几拍收不到就按卡死处理，所以心跳只由
+	// 主循环自己报——主循环卡住时这一拍也报不出去；另起协程按时报的话，卡住了宿主应用也发现不了。
+	beatEvery := r.heartbeatEvery()
+	beat := time.NewTicker(beatEvery)
+	defer beat.Stop()
+	r.emit(Event{Event: "heartbeat", IntervalMS: beatEvery.Milliseconds()})
 	// 启动清扫没删掉的项：工位从现在起处于「清理未完成」，清掉之前不认领新任务
 	r.adoptStale(r.opt.Stale)
 	// 启动先报到（上一步留下的项在这一拍里就是 cleaning=true、available=false）
@@ -286,6 +299,8 @@ func (r *Runner) Run(parent context.Context) error {
 				return fatal // 自己取消的：致命错误，任务已在中止
 			}
 			return r.drain()
+		case <-beat.C:
+			r.emit(Event{Event: "heartbeat", IntervalMS: beatEvery.Milliseconds()})
 		case <-hb.C:
 			// 满载时也要发（available=false）、也要续：工位活着、在跑的任务能回写，都靠这一拍
 			r.maybeRenew(ctx)
@@ -566,6 +581,14 @@ func (r *Runner) hbInterval() time.Duration {
 		return maxHB
 	}
 	return d
+}
+
+// heartbeatEvery 是主循环给宿主应用报心跳（heartbeat 事件）的间隔：Options.HeartbeatEvery，没填取 HostHeartbeatInterval。
+func (r *Runner) heartbeatEvery() time.Duration {
+	if r.opt.HeartbeatEvery > 0 {
+		return r.opt.HeartbeatEvery
+	}
+	return HostHeartbeatInterval
 }
 
 // taskHeartbeat 是任务级心跳的节拍：工位级节拍、租约 TTL 的三分之一、配置的任务心跳上限（协议 1.1，缺省 10 秒，

@@ -27,8 +27,8 @@ func heartbeatJSON(t *testing.T, b HeartbeatBody) map[string]any {
 
 // 工位级心跳（不带任务号）带上 1.4 的两个字段：runner_version 是二进制版本，cleaning 为 true 时出现。
 func TestWorkerHeartbeatCarriesRunnerVersionAndCleaning(t *testing.T) {
-	m := heartbeatJSON(t, HeartbeatBody{RunningTasks: 0, Available: false, RunnerVersion: "0.0.3", Cleaning: true})
-	if m["runner_version"] != "0.0.3" || m["cleaning"] != true {
+	m := heartbeatJSON(t, HeartbeatBody{RunningTasks: 0, Available: false, RunnerVersion: "0.0.4", Cleaning: true})
+	if m["runner_version"] != "0.0.4" || m["cleaning"] != true {
 		t.Errorf("工位级心跳应带 runner_version 与 cleaning：%v", m)
 	}
 	// 1.0 的四个字段都在，写法与 1.0 相同
@@ -45,7 +45,7 @@ func TestWorkerHeartbeatCarriesRunnerVersionAndCleaning(t *testing.T) {
 // 两个字段都是可缺省的：工位不在「清理未完成」时没有 cleaning；没给版本号时没有 runner_version。
 // 只讲 1.3 的控制面收到的请求体与 1.3 的写法逐字相同。
 func TestWorkerHeartbeatOmitsAbsent14Fields(t *testing.T) {
-	m := heartbeatJSON(t, HeartbeatBody{RunningTasks: 1, Available: true, RunnerVersion: "0.0.3"})
+	m := heartbeatJSON(t, HeartbeatBody{RunningTasks: 1, Available: true, RunnerVersion: "0.0.4"})
 	if _, has := m["cleaning"]; has {
 		t.Errorf("cleaning 为 false 时不应出现：%v", m)
 	}
@@ -62,7 +62,7 @@ func TestWorkerHeartbeatOmitsAbsent14Fields(t *testing.T) {
 func TestTaskHeartbeatNeverCarries14Fields(t *testing.T) {
 	task, fencing := "t-1", 7
 	m := heartbeatJSON(t, HeartbeatBody{TaskID: &task, FencingToken: &fencing, RunningTasks: 1, Available: true,
-		RunnerVersion: "0.0.3", Cleaning: true})
+		RunnerVersion: "0.0.4", Cleaning: true})
 	for _, k := range []string{"runner_version", "cleaning"} {
 		if _, has := m[k]; has {
 			t.Errorf("带任务号的心跳里不应有 %s：%v", k, m)
@@ -72,7 +72,7 @@ func TestTaskHeartbeatNeverCarries14Fields(t *testing.T) {
 		t.Errorf("带任务号的心跳其余字段不对：%v", m)
 	}
 	// 线上格式也不带：按字符串再核对一次
-	raw, _ := json.Marshal(HeartbeatBody{TaskID: &task, FencingToken: &fencing, RunnerVersion: "0.0.3", Cleaning: true})
+	raw, _ := json.Marshal(HeartbeatBody{TaskID: &task, FencingToken: &fencing, RunnerVersion: "0.0.4", Cleaning: true})
 	if strings.Contains(string(raw), "runner_version") || strings.Contains(string(raw), "cleaning") {
 		t.Errorf("带任务号的心跳的 JSON 里不应出现这两个键：%s", raw)
 	}
@@ -81,10 +81,10 @@ func TestTaskHeartbeatNeverCarries14Fields(t *testing.T) {
 // 解码不受影响：控制面把心跳体解成这个类型时，多出来的字段解得出来，没有就是零值。
 func TestHeartbeatBodyDecodes14Fields(t *testing.T) {
 	var idle, task HeartbeatBody
-	if err := json.Unmarshal([]byte(`{"task_id":null,"fencing_token":null,"running_tasks":0,"available":false,"runner_version":"0.0.3","cleaning":true}`), &idle); err != nil {
+	if err := json.Unmarshal([]byte(`{"task_id":null,"fencing_token":null,"running_tasks":0,"available":false,"runner_version":"0.0.4","cleaning":true}`), &idle); err != nil {
 		t.Fatal(err)
 	}
-	if idle.RunnerVersion != "0.0.3" || !idle.Cleaning || idle.TaskID != nil {
+	if idle.RunnerVersion != "0.0.4" || !idle.Cleaning || idle.TaskID != nil {
 		t.Errorf("工位级心跳没有解对：%+v", idle)
 	}
 	if err := json.Unmarshal([]byte(`{"task_id":"t-1","fencing_token":7,"running_tasks":1,"available":true}`), &task); err != nil {
@@ -97,7 +97,7 @@ func TestHeartbeatBodyDecodes14Fields(t *testing.T) {
 
 // 登记时协议版本号取 1.3，而不是 1.4：控制面的登记只接受到 1.3。
 func TestRegistrationStillSays13(t *testing.T) {
-	b, err := json.Marshal(RegisterBody{Hostname: "h", ProtocolVersion: ProtocolVersion13, Version: "0.0.3"})
+	b, err := json.Marshal(RegisterBody{Hostname: "h", ProtocolVersion: ProtocolVersion13, Version: "0.0.4"})
 	if err != nil {
 		t.Fatal(err)
 	}

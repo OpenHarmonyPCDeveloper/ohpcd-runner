@@ -37,6 +37,11 @@ type ListenTimings struct {
 	RenewWait      time.Duration // 之后续租失败后重试之前等多久
 	LockGrace      time.Duration // 续租一直失败时，租期过后还继续试多久
 	ShutdownWait   time.Duration // 退出时等正在跑的作业结束的时间
+	// Heartbeat：给宿主应用报心跳的间隔（ListenOptions.OnHeartbeat 为空时不报）。
+	Heartbeat time.Duration
+	// LongPollLimit：一次长轮询最多等多久。到了按「这次没有取到消息」处理，重新取——请求挂在半路没有应答时，
+	// 取任务的循环不至于一直等下去。
+	LongPollLimit time.Duration
 }
 
 // fill 把没有填的时间换成缺省值。
@@ -53,6 +58,8 @@ func (t *ListenTimings) fill() {
 		RenewWait:      5 * time.Second,
 		LockGrace:      5 * time.Minute,
 		ShutdownWait:   15 * time.Second,
+		Heartbeat:      30 * time.Second,
+		LongPollLimit:  2 * time.Minute,
 	}
 	for _, p := range []struct {
 		p *time.Duration
@@ -62,6 +69,7 @@ func (t *ListenTimings) fill() {
 		{&t.PollErrorMin, d.PollErrorMin}, {&t.PollErrorMax, d.PollErrorMax},
 		{&t.RenewInterval, d.RenewInterval}, {&t.FirstRenewWait, d.FirstRenewWait}, {&t.RenewWait, d.RenewWait},
 		{&t.LockGrace, d.LockGrace}, {&t.ShutdownWait, d.ShutdownWait},
+		{&t.Heartbeat, d.Heartbeat}, {&t.LongPollLimit, d.LongPollLimit},
 	} {
 		if *p.p <= 0 {
 			*p.p = p.d
@@ -151,6 +159,56 @@ type ListenOptions struct {
 	// 宿主应用据此在界面上提示。空 = 不通知。
 	OnUnreachable func(what string, err error, attempts int)
 	OnReachable   func(attempts int, failedFor time.Duration)
+	// OnHeartbeat：取任务的循环按 Timings.Heartbeat 的节拍调用一次，间隔随参数给出。宿主应用靠它判断 Runner 的主循环
+	// 还在运转：循环自己卡住时不会再调用，所以它只在循环那一条协程里调用。空 = 不报。
+	OnHeartbeat func(interval time.Duration)
+}
+
+// hostHeartbeat 是取任务循环给宿主应用报心跳用的节拍。只在循环那一条协程里用，不加锁。
+type hostHeartbeat struct {
+	every time.Duration
+	t     *time.Ticker
+	emit  func(interval time.Duration)
+}
+
+func newHostHeartbeat(every time.Duration, emit func(time.Duration)) *hostHeartbeat {
+	if emit == nil {
+		return &hostHeartbeat{every: every}
+	}
+	return &hostHeartbeat{every: every, t: time.NewTicker(every), emit: emit}
+}
+
+func (h *hostHeartbeat) stop() {
+	if h.t != nil {
+		h.t.Stop()
+	}
+}
+
+// tick 是节拍的通道。不报心跳时是 nil，放在 select 里一直等着。
+func (h *hostHeartbeat) tick() <-chan time.Time {
+	if h.t == nil {
+		return nil
+	}
+	return h.t.C
+}
+
+// now 立刻报一次。
+func (h *hostHeartbeat) now() {
+	if h.emit != nil {
+		h.emit(h.every)
+	}
+}
+
+// due：从上一次报之后到现在过了至少一个节拍才报。循环里同步等过一段（建会话的重试、出错之后的等待）之后调用。
+func (h *hostHeartbeat) due() {
+	if h.t == nil {
+		return
+	}
+	select {
+	case <-h.t.C:
+		h.emit(h.every)
+	default:
+	}
 }
 
 // listenState 记着与 GitHub 连不连得上，变化时通知宿主应用（ListenOptions 的 OnUnreachable / OnReachable）。
@@ -216,8 +274,13 @@ func (b *Broker) Listen(ctx context.Context, opt ListenOptions) error {
 	var errorsInRow int
 	st := &listenState{onUnreachable: opt.OnUnreachable, onReachable: opt.OnReachable}
 	ready := false
+	// 宿主心跳由这条循环报（取消息的长轮询在另一条协程里等，见 pollInBackground）：循环自己卡住时就报不出去，
+	// 宿主应用据此判断 Runner 卡死；另起协程按时报的话，卡住了宿主应用也发现不了。
+	beat := newHostHeartbeat(t.Heartbeat, opt.OnHeartbeat)
+	defer beat.stop()
+	beat.now()
 	for {
-		if err := b.ensureSession(ctx, t, logf, st); err != nil {
+		if err := b.ensureSession(ctx, t, logf, st, beat); err != nil {
 			return err
 		}
 		st.reachable()
@@ -228,8 +291,9 @@ func (b *Broker) Listen(ctx context.Context, opt ListenOptions) error {
 				opt.OnReady()
 			}
 		}
+		beat.due()
 		for {
-			interrupted, err := b.pollOnce(ctx, opt, logf)
+			interrupted, err := b.pollInBackground(ctx, opt, logf, beat)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -248,6 +312,7 @@ func (b *Broker) Listen(ctx context.Context, opt ListenOptions) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				beat.due()
 				continue
 			}
 			logf("会话已经失效，重新建会话")
@@ -258,9 +323,34 @@ func (b *Broker) Listen(ctx context.Context, opt ListenOptions) error {
 	}
 }
 
+// pollInBackground 在另一条协程里取一次消息，这条协程在这期间按节拍给宿主应用报心跳，直到那一次取消息返回。
+// ctx 结束时不等它：取消息的请求随 ctx 一起取消，很快自己返回。
+func (b *Broker) pollInBackground(ctx context.Context, opt ListenOptions, logf logFunc, beat *hostHeartbeat) (bool, error) {
+	type outcome struct {
+		interrupted bool
+		err         error
+	}
+	out := make(chan outcome, 1)
+	go func() {
+		interrupted, err := b.pollOnce(ctx, opt, logf)
+		out <- outcome{interrupted, err}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return true, ctx.Err()
+		case <-beat.tick():
+			beat.now()
+		case o := <-out:
+			return o.interrupted, o.err
+		}
+	}
+}
+
 // ensureSession 建会话，失败时按官方客户端的规矩重试：其余错误一直试到 ctx 结束；
 // 会话冲突试满一段时间、换令牌出错试满一段时间之后放弃；GitHub 拒绝、登记被删除、runner 不在了时不重试。
-func (b *Broker) ensureSession(ctx context.Context, t ListenTimings, logf logFunc, st *listenState) error {
+// 重试的间隙循环是活着的：每等完一次，过了一个节拍就报一次心跳（beat.due）。
+func (b *Broker) ensureSession(ctx context.Context, t ListenTimings, logf logFunc, st *listenState, beat *hostHeartbeat) error {
 	start := time.Now()
 	for {
 		err := b.CreateSession(ctx)
@@ -289,12 +379,20 @@ func (b *Broker) ensureSession(ctx context.Context, t ListenTimings, logf logFun
 		if pause(ctx, t.SessionRetry) != nil {
 			return ctx.Err()
 		}
+		beat.due()
 	}
 }
 
 // pollOnce 取一条消息并处理。第一个返回值说明这次长轮询是不是被作业的开始或结束打断的（不算出错）。
 func (b *Broker) pollOnce(ctx context.Context, opt ListenOptions, logf logFunc) (bool, error) {
-	pctx, cancel := context.WithCancel(ctx)
+	// 长轮询有上限（Timings.LongPollLimit）：到了就算这次没有取到，回循环里重新取
+	var pctx context.Context
+	var cancel context.CancelFunc
+	if limit := opt.Timings.LongPollLimit; limit > 0 {
+		pctx, cancel = context.WithTimeout(ctx, limit)
+	} else {
+		pctx, cancel = context.WithCancel(ctx)
+	}
 	defer cancel()
 	b.setWake(cancel)
 	msg, err := b.GetMessage(pctx, b.status())

@@ -326,10 +326,11 @@ func TestGithubRunPassesCABundleToJobs(t *testing.T) {
 	}
 }
 
-// hostNotices 让取任务的循环替身把宿主会收到的通知都发一遍：就绪、连不上、恢复，作业开始、某一步没有装上系统调用过滤、作业结束。
+// hostNotices 让取任务的循环替身把宿主会收到的通知都发一遍：就绪、心跳、连不上、恢复，作业开始、某一步没有装上系统调用过滤、作业结束。
 func hostNotices(f *fakeGithubRun) func(context.Context, *ghsource.Broker, ghsource.ListenOptions) error {
 	return func(_ context.Context, _ *ghsource.Broker, opt ghsource.ListenOptions) error {
 		opt.OnReady()
+		opt.OnHeartbeat(runner.HostHeartbeatInterval)
 		opt.OnUnreachable("取消息", errors.New("GitHub 接口返回 503"), 2)
 		opt.OnReachable(2, 2500*time.Millisecond)
 		f.jobOpt.OnEvent(ghjob.Event{TaskID: "gh-7", JobID: "7", JobName: "build"})
@@ -372,6 +373,8 @@ func TestGithubRunEmitsEvents(t *testing.T) {
 	got := eventLines(t, events.String())
 	want := []runner.Event{
 		{Event: "ready", WorkerID: "old-1"},
+		// 心跳事件带上发送间隔（毫秒），与控制面来源的 run 子命令相同
+		{Event: "heartbeat", WorkerID: "old-1", IntervalMS: 30000},
 		{Event: "github_unreachable", WorkerID: "old-1", Error: "取消息：GitHub 接口返回 503", Attempts: 2},
 		// 连不上的时长与控制面来源一样只写到秒（向下取整）。
 		{Event: "github_reachable", WorkerID: "old-1", Attempts: 2, FailedFor: "2s"},

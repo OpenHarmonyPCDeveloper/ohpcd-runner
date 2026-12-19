@@ -82,6 +82,8 @@ type fixture struct {
 	logs    *syncBuffer
 	events  chan Event
 	r       *Runner
+	// heartbeatEvery：主循环给宿主应用报心跳的间隔；0 取缺省的 30 秒。测心跳的用例改小。
+	heartbeatEvery time.Duration
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -131,7 +133,7 @@ func (f *fixture) rebuild(ticket string) {
 func (f *fixture) build(ticket func() (string, error), execs map[string]executor.Executor, client *protocol.Client) *Runner {
 	r, err := New(Options{
 		Cfg: f.cfg, Store: f.store, Backend: f.backend, Client: client, Executors: execs, Log: logx.New(f.logs, logx.Warn, nil),
-		Ticket: ticket, OnEvent: func(e Event) { f.events <- e }, Drain: 2 * time.Second,
+		Ticket: ticket, OnEvent: func(e Event) { f.events <- e }, Drain: 2 * time.Second, HeartbeatEvery: f.heartbeatEvery,
 	})
 	if err != nil {
 		panic(err)

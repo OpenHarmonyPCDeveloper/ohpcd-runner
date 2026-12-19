@@ -165,7 +165,7 @@ Response `data`: `{"lease_expires_at": "...", "renewed": true, "task_status": "r
 `runner_version` / `cleaning` (optional fields): they appear only in the worker-level heartbeat, the one **without a `task_id`**. Both are optional, and heartbeats that carry a `task_id` do not have them.
 
 ```json
-{"task_id": null, "fencing_token": null, "running_tasks": 0, "available": false, "runner_version": "0.0.3", "cleaning": true}
+{"task_id": null, "fencing_token": null, "running_tasks": 0, "available": false, "runner_version": "0.0.4", "cleaning": true}
 ```
 
 `runner_version` is the version of the Runner binary (the same value as `version` in the registration request, §3.1). The control plane can use it to refresh the version of the worker without waiting for the next registration. `cleaning` being `true` means the worker is in the "cleanup pending" state (§3.25): a task directory could not be removed, and the worker takes no new tasks until it is removed or set aside. In that state `available` is `false` even when there is a free slot (in task-level heartbeats as well). Both fields are left out when not set (they are absent, not `null`); `cleaning` is present only when it is `true`. A control plane that does not know them simply ignores them.

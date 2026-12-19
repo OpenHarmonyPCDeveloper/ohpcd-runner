@@ -112,6 +112,7 @@
 |---|---|---|
 | `registered` | 工位已登记 | `worker_id`、`hostname`、`isolation` |
 | `ready` | 可以认领任务 | `worker_id` |
+| `heartbeat` | Runner 的主循环在运转。主循环一转起来写一条，之后每隔 `interval_ms` 毫秒写一条 | `worker_id`、`interval_ms` |
 | `token_renewed` | 工位令牌已续期 | `expires_at` |
 | `task_started` | 开始执行任务 | `task_id`、`task_type` |
 | `task_finished` | 任务已收场 | `task_id`、`task_type`、`outcome`、`is_infra`、`error`、`conclusion`、`cleaned`、`clean_error` |
@@ -139,13 +140,15 @@
 
 `step` 是步骤的显示名，`step_index` 是它在步骤清单里的序号。`ci.actions` 任务的序号与作业日志里的相同：0 是 `Set up job`，工作流里的步骤从 1 起，最后一个是 `Complete job`。`ci.job` 任务的步骤从 1 起。外部执行器只有一步，名字是任务类型。`conclusion` 取 `success`、`failure`、`cancelled`、`timed_out`、`skipped` 之一，GitHub 任务来源也是这套写法。
 
+`heartbeat` 说明 Runner 的主循环还在运转。主循环一转起来写一条，之后每隔 `interval_ms` 毫秒（现在是 30000）写一条，与控制面或 GitHub 连不连得上无关。它只由主循环自己写，主循环卡住时不会有这一条：宿主应用连续几个间隔收不到，就可以按卡死处理。这一条不写进任务的实时记录，也不写进 `runner.log`。
+
 宿主读到不认识的事件与字段时忽略。
 
 `duplicate_task`：同一个任务号已经在运行时，控制面又把它发来一次。Runner 不开始第二个执行体，发这一条事件并记一条告警；这一次不发心跳，隔一个轮询间隔再认领，任务等租约到期由控制面收回。
 
 `task_finished` 的 `cleaned` 说明工位上有没有留下这个任务的目录。任务目录删不掉时，Runner 先把里面各层目录的权限补回来，再快速重试几次（共等待 7 秒），不影响任务的结论；仍然删不掉时 `cleaned` 为 `false`，`clean_error` 给出原因，接着写一条 `cleanup_pending`（`task_id` 只有任务结束留下的目录才带；上一次运行留下的目录不带它）。此后这个工位不认领新任务，心跳里 `cleaning` 为 `true`、`available` 为 `false`，每 30 秒再删一次；再清 3 轮仍然删不掉的目录被改名（新名字以 `leftover-` 开头）挪到一边，Runner 写一条 `cleanup_set_aside`，改过名字的目录留在磁盘上，等人工删除；名单上不再有这样的目录时写一条 `cleanup_finished`，恢复认领。路径与系统报的错也写在 `runner.log` 里，登记进脱敏表的值会遮掉。以 GitHub 为任务来源时只删一次，删不掉只记一条告警，不写这三个 `cleanup_*` 事件。
 
-`github run --events` 写出的是同一种形状，`worker_id` 是登记里的 runner 名字。它用到上表里的 `ready`（第一次连上 GitHub）、`task_started`、`task_finished`、`seal_unavailable` 与 `stopped`，另有两种：
+`github run --events` 写出的是同一种形状，`worker_id` 是登记里的 runner 名字。它用到上表里的 `ready`（第一次连上 GitHub）、`heartbeat`、`task_started`、`task_finished`、`seal_unavailable` 与 `stopped`，另有两种：
 
 | `event` | 含义 | 另带的字段 |
 |---|---|---|

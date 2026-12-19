@@ -159,7 +159,7 @@ A job stays queued and does not start, and the log of the Runner says nothing: o
 | `这一步没有装上系统调用过滤，照原方式运行` | Same as the row above; this sentence is written in the job log | Same as above |
 | `身份通道已断开：不再认领新任务` | The host application closed or broke the identity channel | The Runner exits with code `6` after the tasks it holds have finished and reported. Check the host application, then start the Runner again |
 | `--identity-fd 指向的不是套接字`, `--identity-fd 指向的描述符不存在` | The descriptor handed to the Runner is not the right one | What is handed in must be one end of a pair of sockets, with a number not less than `3` |
-| `已清理上一次运行留下的任务` | The previous run was ended while a task was in progress | This is a notice. Nothing to do |
+| `已清理上一次运行留下的任务` | The previous run was ended while a task was in progress. This sweep at startup runs on Linux builds only; on other systems the runner does not clean up what an earlier run left behind | This is a notice. Nothing to do. On a system other than Linux, remove what the earlier run left behind by hand |
 | `任务已在运行，不重复执行（等租约到期后由控制面收回）` | The control plane has sent a task that is already running again | Nothing to do: the Runner did not run the task again, and the control plane reclaims the task when the lease expires. When it occurs again and again, check the state of this task on the control plane |
 
 <!-- Source: internal/isolation/select_linux.go, internal/isolation/bwrap.go, internal/isolation/seal.go, internal/identchan/fd.go, internal/runner/runner.go, cmd/ohpcd-runner/main.go -->

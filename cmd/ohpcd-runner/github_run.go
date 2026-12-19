@@ -372,9 +372,14 @@ func githubRun(ctx context.Context, p githubRunParams, d githubRunDeps, stderr i
 		"labels", strings.Join(reg.LabelNames(), ","), "work_root", workRoot)
 	err = d.listen(ctx, b, ghsource.ListenOptions{
 		// 循环退出时等正在跑的作业按取消收场、把结果报完，再结束会话（官方客户端也是等作业结束后才结束会话）。
-		Timings: ghsource.ListenTimings{ShutdownWait: jobs.ShutdownWait()},
+		// 给宿主应用报心跳的间隔与 run 子命令相同。
+		Timings: ghsource.ListenTimings{ShutdownWait: jobs.ShutdownWait(), Heartbeat: runner.HostHeartbeatInterval},
 		Log:     func(msg string) { log.Info(msg) },
 		RunJob:  jobs.RunJob,
+		// 宿主心跳：取任务的循环每过一个节拍写一条（循环自己卡住时不会写），宿主应用据此判断 Runner 有没有卡死。
+		OnHeartbeat: func(interval time.Duration) {
+			emit(runner.Event{Event: "heartbeat", IntervalMS: interval.Milliseconds()})
+		},
 		// 与 GitHub 连不连得上：建会话没有成功、取消息出错时每出一次错发一次 github_unreachable（Attempts 是连续出错的次数），
 		// 恢复时发一次 github_reachable。控制面来源是连续失败满一段时间才发一次，这里每出一次错都发：取消息出错的间隔
 		// 本来就不短，宿主要能如实显示重试了几次。

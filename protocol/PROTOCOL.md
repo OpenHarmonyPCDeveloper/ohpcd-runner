@@ -165,7 +165,7 @@ Runner 一侧：三个字段都没有时，按普通任务执行。`tree`、`pro
 `runner_version` / `cleaning`（可选字段）：只出现在**不带 `task_id`** 的工位级心跳里，都是可选字段，带 `task_id` 的心跳里没有它们。
 
 ```json
-{"task_id": null, "fencing_token": null, "running_tasks": 0, "available": false, "runner_version": "0.0.3", "cleaning": true}
+{"task_id": null, "fencing_token": null, "running_tasks": 0, "available": false, "runner_version": "0.0.4", "cleaning": true}
 ```
 
 `runner_version` 是 Runner 二进制的版本号（与 §3.1 注册请求里的 `version` 同一个值），控制面可以据它刷新工位的版本号，不必等下一次注册。`cleaning` 为 `true` 表示工位处于「清理未完成」（§3.25）：有任务目录没能清掉，清掉或者挪到一边之前不接新任务——这时即使有空槽，`available` 也是 `false`（任务级心跳同样）。两个字段缺省不带（不是 `null`，是不出现）：`cleaning` 只在为 `true` 时出现。不认识它们的控制面忽略即可。

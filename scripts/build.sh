@@ -11,7 +11,7 @@
 #                 三个环境变量时改用证书签名（正式包），说明见 scripts/sign-ohos.sh
 #
 # 产物：dist/<目标>/ohpcd-runner（+ ohpcd-runner.signed）、SHA256SUMS、VERSION
-# 版本信息经 -ldflags 注入。版本号缺省为 0.0.3（VERSION 环境变量可覆盖）；
+# 版本信息经 -ldflags 注入。版本号缺省为 0.0.4（VERSION 环境变量可覆盖）；
 # 构建提交号与构建时间另行注入，用来区分一次构建（工作区有改动时提交号后面加 .dirty）。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,7 +29,7 @@ for a in "$@"; do [ "$a" = "--sign" ] && do_sign=1; done
 cd "$root"
 commit="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 dirty="$(git status --porcelain -- . 2>/dev/null | grep -q . && echo .dirty || true)"
-version="${VERSION:-0.0.3}"
+version="${VERSION:-0.0.4}"
 date_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ldflags="-s -w -X github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version.Version=${version} -X github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version.Commit=${commit}${dirty} -X github.com/OpenHarmonyPCDeveloper/ohpcd-runner/internal/version.Date=${date_utc}"
 
