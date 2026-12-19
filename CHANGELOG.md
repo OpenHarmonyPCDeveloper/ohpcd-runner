@@ -102,7 +102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ticket and exits with code `5`. The message names the path and the reason,
   never the content of the file.
 
-## [0.0.2] - 2026-12-19
+## [0.0.2] - 2026-12-17
 
 ### Added
 
@@ -129,7 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `bash` that comes with Git) kept running and kept writing to the job log
   after it was supposed to have stopped.
 
-## [0.0.1] - 2026-12-19
+## [0.0.1] - 2026-12-17
 
 First public release.
 
